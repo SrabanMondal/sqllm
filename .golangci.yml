@@ -1,0 +1,11 @@
+# This linter config enables baseline static analysis for code quality and security.
+# It exists at repository root so lint policy applies consistently across all project packages.
+run:
+  timeout: 3m
+
+linters:
+  enable:
+    - errcheck
+    - gosec
+    - gocritic
+    - revive
