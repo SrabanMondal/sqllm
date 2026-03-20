@@ -3,3 +3,4 @@
 sqllm
 *.exe
 .vscode
+*.db

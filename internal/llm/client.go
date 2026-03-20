@@ -2,7 +2,11 @@
 // This file exists in internal/llm to define model client contracts independent of CLI orchestration.
 package llm
 
-import "log/slog"
+import (
+	"fmt"
+	"log/slog"
+	"math/rand"
+)
 
 // Client describes the minimal model operations used by scan and ask flows.
 type Client interface {
@@ -17,17 +21,18 @@ type StubClient struct {
 
 // Generate mock.
 func (c *StubClient) Generate(model string, prompt string) (string, error) {
-	c.Log.Info("generating text (stub)", "model", model)
-	// Naive check if this is a "first pass" generating SEARCH
+	// If it's the ask loop searching, return the original stub
 	if prompt == "list all users" {
-		c.Log.Info("model requested schema search (stub)")
 		return "SEARCH users FROM schema;", nil
 	}
-	return "SELECT 'stub';", nil
+	return fmt.Sprintf("this table name is %s", prompt), nil
 }
 
 // Embed mock.
 func (c *StubClient) Embed(model string, input string) ([]float32, error) {
-	c.Log.Info("generating embeddings (stub)", "model", model)
-	return []float32{0.1, 0.2, 0.3}, nil
+	vec := make([]float32, 8)
+	for i := range vec {
+		vec[i] = rand.Float32()
+	}
+	return vec, nil
 }

@@ -2,29 +2,22 @@ package graph
 
 import (
 	"errors"
+	"github.com/SrabanMondal/text2sql/internal/db"
 )
 
 // ErrNodeNotFound is returned when a requested table does not exist in the graph.
 var ErrNodeNotFound = errors.New("table node not found in graph")
 
-// ErrCycleDetected is returned if a circular foreign key dependency is found during sorting.
-var ErrCycleDetected = errors.New("circular dependency detected in schema graph")
-
 // TableNode represents a single table in the database schema.
 type TableNode struct {
 	TableName string
-	RawDDL    string
-	Intent    string    // Generated natural language summary of the table
-	Embedding []float32 // Vector embedding of the Intent for SQLite-VSS
+	Columns   []db.ColumnData
+	Intent    string    // Generated natural language summary
+	IntentSource string
+	IntentConfidence float64
+	Embedding []float32 // Vector embedding
 
-	// References holds pointers to tables that THIS table depends on.
-	// E.g., If 'orders' has a foreign key to 'customers', 'customers' is in this slice.
-	// This represents outbound edges in our DAG.
-	References []*TableNode
-
-	// ReferencedBy holds pointers to tables that depend on THIS table.
-	// E.g., 'customers' would have 'orders' in this slice.
-	// This represents inbound edges and is useful for cycle detection/traversal.
+	References   []*TableNode
 	ReferencedBy []*TableNode
 }
 
@@ -40,37 +33,43 @@ func NewSchemaGraph() *SchemaGraph {
 	}
 }
 
-// GraphManager defines the operations available on the SchemaGraph.
-// Using an interface here ensures we can easily mock the graph for testing the LLM orchestrator.
-type GraphManager interface {
-	// AddNode creates a new table node in the graph if it doesn't already exist.
-	AddNode(tableName string, rawDDL string) error
-
-	// AddEdge creates a directed edge representing a foreign key constraint.
-	// 'fromTable' is the table holding the foreign key.
-	// 'toTable' is the table being referenced.
+// Manager defines the operations available on the SchemaGraph.
+type Manager interface {
+	AddNode(tableName string, columns []db.ColumnData) error
 	AddEdge(fromTable string, toTable string) error
-
-	// GetNode retrieves a specific node by its table name.
 	GetNode(tableName string) (*TableNode, error)
-
-	// TopologicalSort returns a slice of nodes ordered bottom-up.
-	// Tables with NO foreign keys come first, followed by tables that depend on them.
-	// The implementation must handle or gracefully break circular dependencies.
+	GetNodes() []*TableNode
 	TopologicalSort() ([]*TableNode, error)
 }
 
-// AddNode stub
-func (g *SchemaGraph) AddNode(tableName string, rawDDL string) error {
+// AddNode creates a new table node.
+func (g *SchemaGraph) AddNode(tableName string, columns []db.ColumnData) error {
+	if _, exists := g.Nodes[tableName]; !exists {
+		g.Nodes[tableName] = &TableNode{
+			TableName: tableName,
+			Columns:   columns,
+		}
+	}
 	return nil
 }
 
-// AddEdge stub
+// AddEdge creates a directed edge representing a foreign key constraint.
 func (g *SchemaGraph) AddEdge(fromTable string, toTable string) error {
+	fromNode, ok := g.Nodes[fromTable]
+	if !ok {
+		return ErrNodeNotFound
+	}
+	toNode, ok := g.Nodes[toTable]
+	if !ok {
+		return ErrNodeNotFound
+	}
+
+	fromNode.References = append(fromNode.References, toNode)
+	toNode.ReferencedBy = append(toNode.ReferencedBy, fromNode)
 	return nil
 }
 
-// GetNode stub
+// GetNode retrieves a specific node by its table name.
 func (g *SchemaGraph) GetNode(tableName string) (*TableNode, error) {
 	node, ok := g.Nodes[tableName]
 	if !ok {
@@ -79,10 +78,38 @@ func (g *SchemaGraph) GetNode(tableName string) (*TableNode, error) {
 	return node, nil
 }
 
-// TopologicalSort stub
+// GetNodes returns all nodes.
+func (g *SchemaGraph) GetNodes() []*TableNode {
+	nodes := make([]*TableNode, 0, len(g.Nodes))
+	for _, n := range g.Nodes {
+		nodes = append(nodes, n)
+	}
+	return nodes
+}
+
 func (g *SchemaGraph) TopologicalSort() ([]*TableNode, error) {
-	// Return a stubbed ordered list
-	return []*TableNode{
-		{TableName: "users"},
-	}, nil
+	visited := make(map[string]bool)
+	tempMarks := make(map[string]bool)
+	var sorted []*TableNode
+	var visit func(n *TableNode)
+	visit = func(n *TableNode) {
+		if tempMarks[n.TableName] {
+			return // cycle detected, ignore and continue best-effort
+		}
+		if !visited[n.TableName] {
+			tempMarks[n.TableName] = true
+			for _, ref := range n.References {
+				visit(ref)
+			}
+			visited[n.TableName] = true
+			tempMarks[n.TableName] = false
+			sorted = append([]*TableNode{n}, sorted...)
+		}
+	}
+	for _, node := range g.Nodes {
+		if !visited[node.TableName] {
+			visit(node)
+		}
+	}
+	return sorted, nil
 }

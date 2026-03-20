@@ -1,5 +1,3 @@
-// Package cli builds Cobra commands for the text-to-sql tool.
-// This file exists in internal/cli to centralize root command wiring for all subcommands.
 package cli
 
 import "github.com/spf13/cobra"
@@ -11,8 +9,16 @@ func NewRootCommand() *cobra.Command {
 		Short: "Local text-to-SQL CLI agent",
 	}
 
-	root.AddCommand(newConfigCommand())
-	root.AddCommand(newScanCommand())
-	root.AddCommand(newAskCommand())
+	root.AddCommand(
+		newConfigCommand(),
+		newScanCommand(),
+		newEnrichCommand(),
+		newAskCommand(),
+		newListCommand(),
+		newShowCommand(),
+		newEditCommand(),
+		newExportCommand(),
+		newImportCommand(),
+	)
 	return root
 }

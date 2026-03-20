@@ -18,7 +18,7 @@ func newConfigCommand() *cobra.Command {
 	setCmd := &cobra.Command{
 		Use:   "set",
 		Short: "Set configuration",
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(_ *cobra.Command, _ []string) error {
 			cfg, err := config.Load()
 			if err != nil {
 				// If not found, start fresh
