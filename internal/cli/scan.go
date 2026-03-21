@@ -49,7 +49,7 @@ func newScanCommand() *cobra.Command {
 				return fmt.Errorf("failed to create config directory: %w", err)
 			}
 			storePath := filepath.Join(home, ".sqllm", "schema.db")
-			
+
 			storeDB, err := sql.Open("sqlite3", storePath)
 			if err != nil {
 				return fmt.Errorf("failed to open schema store: %w", err)

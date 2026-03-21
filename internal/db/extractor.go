@@ -18,7 +18,7 @@ type ForeignKey struct {
 
 // Column data
 type ColumnData struct {
-	Name         string  
+	Name         string
 	Type         string
 	NotNull      bool
 	DefaultVal   *string
@@ -56,13 +56,13 @@ type DBExtractor struct {
 func (e *DBExtractor) ExtractSchema() ([]TableSchema, error) {
 	e.Log.Info("extracting schema")
 
-	switch e.Driver{
-		case "postgres":
-			return  e.extractPostgres()
-		case "sqlite3":
-			return  e.extractSQLite()
-		default:
-			return  nil, fmt.Errorf("unsupported database driver: %s", e.Driver)
+	switch e.Driver {
+	case "postgres":
+		return e.extractPostgres()
+	case "sqlite3":
+		return e.extractSQLite()
+	default:
+		return nil, fmt.Errorf("unsupported database driver: %s", e.Driver)
 	}
 }
 
@@ -122,7 +122,6 @@ func (e *DBExtractor) extractPostgres() ([]TableSchema, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-
 
 	fkRows, err := e.DB.Query(`
 		SELECT
@@ -189,7 +188,7 @@ func (e *DBExtractor) extractSQLite() ([]TableSchema, error) {
 	var res []TableSchema
 	for _, tName := range tables {
 		ts := TableSchema{TableName: tName}
-		
+
 		cRows, err := e.DB.Query(fmt.Sprintf("PRAGMA table_info(%q)", tName))
 		if err == nil {
 			for cRows.Next() {
@@ -230,7 +229,7 @@ func (e *DBExtractor) extractSQLite() ([]TableSchema, error) {
 			}
 			fkRows.Close()
 		}
-		
+
 		for i := range ts.Columns {
 			for _, fk := range ts.ForeignKeys {
 				if ts.Columns[i].Name == fk.FromColumn {

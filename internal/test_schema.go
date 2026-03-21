@@ -12,7 +12,7 @@ func main() {
 		panic(err)
 	}
 	defer db.Close()
-	
+
 	db.Exec("DROP TABLE IF EXISTS users_media")
 	db.Exec("DROP TABLE IF EXISTS posts")
 	db.Exec("DROP TABLE IF EXISTS media")

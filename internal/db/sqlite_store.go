@@ -6,7 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
+	"sort"
 	"strings"
+
+	"github.com/SrabanMondal/text2sql/internal/llm"
 )
 
 // Store provides operations for the primary SQLite persistence layer.
@@ -16,6 +20,7 @@ type Store interface {
 	GetTables() ([]TableSchema, error)
 	GetTableByName(tName string) (*TableSchema, error)
 	GetTablesByFilter(missingIntent, autoIntent, manualIntent bool, search string) ([]TableSchema, error)
+	FindRelevantTables(query string, topK int, embedder llm.Client, model string) ([]TableSchema, error)
 	UpdateIntent(tableName, intent, source string, confidence float64) error
 	SaveEmbedding(tableName string, vector []float32) error
 }
@@ -108,7 +113,7 @@ func (s *SQLiteStore) SaveTables(schemas []TableSchema) error {
 			return err
 		}
 		tableID, _ := res.LastInsertId()
-		fmt.Println("Columns for table:", ts.Columns)
+		// fmt.Println("Columns for table:", ts.Columns)
 
 		for _, col := range ts.Columns {
 			_, err = stmtCol.Exec(tableID, col.Name, col.Type, col.NotNull, col.DefaultVal, col.PrimaryKey, col.IsForeignKey, col.RefTable, col.RefColumn, col.SemanticHint)
@@ -170,7 +175,6 @@ func (s *SQLiteStore) getTablesInternal(query string, args ...any) ([]TableSchem
 		tableMap[id] = ts
 	}
 
-	
 	// --- Load columns ---
 	cRows, err := s.DB.Query(`
 		SELECT table_id, name, type, not_null, default_value, primary_key, is_foreign_key, ref_table, ref_column, semantic_hint 
@@ -314,4 +318,71 @@ func (s *SQLiteStore) SaveEmbedding(tableName string, vector []float32) error {
 	b, _ := json.Marshal(vector)
 	_, err := s.DB.Exec("UPDATE tables SET embedding = ? WHERE name = ?", b, tableName)
 	return err
+}
+
+func (s *SQLiteStore) FindRelevantTables(query string, topK int, embedder llm.Client, model string) ([]TableSchema, error) {
+	s.Log.Info("generating embedding for semantic search query")
+	queryEmb, err := embedder.Embed(model, query)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate embedding: %w", err)
+	}
+
+	vecJSON, _ := json.Marshal(queryEmb)
+	sqlQuery := `
+		SELECT id, name, intent, intent_source, intent_confidence, embedding 
+		FROM tables 
+		ORDER BY vec_distance_cosine(embedding, ?) 
+		LIMIT ?
+	`
+
+	tables, err := s.getTablesInternal(sqlQuery, string(vecJSON), topK)
+	if err == nil && len(tables) > 0 {
+		return tables, nil
+	}
+
+	s.Log.Debug("sqlite-vec sql query failed or unavailable, using in-memory vector fallback", "err", err)
+
+	allTables, err := s.GetTables()
+	if err != nil {
+		return nil, err
+	}
+
+	type scoredTable struct {
+		Table TableSchema
+		Score float32
+	}
+	var scored []scoredTable
+
+	for _, t := range allTables {
+		if len(t.Embedding) > 0 {
+			score := cosineSimilarity(queryEmb, t.Embedding)
+			scored = append(scored, scoredTable{Table: t, Score: score})
+		}
+	}
+
+	sort.Slice(scored, func(i, j int) bool {
+		return scored[i].Score > scored[j].Score
+	})
+
+	var res []TableSchema
+	for i := 0; i < topK && i < len(scored); i++ {
+		res = append(res, scored[i].Table)
+	}
+	return res, nil
+}
+
+func cosineSimilarity(a, b []float32) float32 {
+	if len(a) != len(b) {
+		return 0
+	}
+	var dot, magA, magB float32
+	for i := range a {
+		dot += a[i] * b[i]
+		magA += a[i] * a[i]
+		magB += b[i] * b[i]
+	}
+	if magA == 0 || magB == 0 {
+		return 0
+	}
+	return dot / (float32(math.Sqrt(float64(magA))) * float32(math.Sqrt(float64(magB))))
 }

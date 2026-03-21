@@ -56,6 +56,27 @@ func newConfigCommand() *cobra.Command {
 	setCmd.Flags().StringVar(&sqlModel, "sql-model", "qwen3:0.5b", "Model for SQL generation")
 	setCmd.Flags().StringVar(&embeddingModel, "embedding-model", "nomic-embed-text", "Model for embeddings")
 
+	showCmd := &cobra.Command{
+		Use:   "show",
+		Short: "Show saved configuration",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			cfg, err := config.Load()
+			if err != nil {
+				return err
+			}
+
+			fmt.Println("Saved Configuration")
+			fmt.Println("-------------------")
+			fmt.Printf("Database URL   : %s\n", cfg.DatabaseURL)
+			fmt.Printf("Ollama URL     : %s\n", cfg.OllamaBaseURL)
+			fmt.Printf("Intent Model   : %s\n", cfg.Models.Intent)
+			fmt.Printf("SQL Model      : %s\n", cfg.Models.SQL)
+			fmt.Printf("Embedding Model: %s\n", cfg.Models.Embedding)
+			return nil
+		},
+	}
+
 	cmd.AddCommand(setCmd)
+	cmd.AddCommand(showCmd)
 	return cmd
 }

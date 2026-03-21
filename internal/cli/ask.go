@@ -1,9 +1,16 @@
 package cli
 
 import (
+	"database/sql"
 	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/SrabanMondal/text2sql/internal/config"
+	"github.com/SrabanMondal/text2sql/internal/db"
 	"github.com/SrabanMondal/text2sql/internal/llm"
 	"github.com/SrabanMondal/text2sql/pkg/logger"
 	"github.com/spf13/cobra"
@@ -23,22 +30,104 @@ func newAskCommand() *cobra.Command {
 			log := logger.New(true)
 			query := args[0]
 
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return fmt.Errorf("failed to get user home dir: %w", err)
+			}
+			storePath := filepath.Join(home, ".sqllm", "schema.db")
+
+			storeDB, err := sql.Open("sqlite3", storePath)
+			_, err = storeDB.Exec("SELECT load_extension('vec0')")
+			if err != nil {
+				return fmt.Errorf("failed to open schema store: %w", err)
+			}
+			defer storeDB.Close()
+
+			store := db.NewSQLiteStore(storeDB, log)
+
 			log.Info("received query", "query", query)
-			log.Info(fmt.Sprintf("calling SQL generation model: %s", cfg.Models.SQL))
-
-			llmClient := &llm.StubClient{Log: log}
-
-			// Simulate reasoning loop
-			req, _ := llmClient.Generate(cfg.Models.SQL, query)
-			if req == "SEARCH users FROM schema;" {
-				log.Info("performing vector search (stub)")
-				log.Info("injecting schema context (stub)")
-				log.Info("generating final SQL (stub)")
-				_, _ = llmClient.Generate(cfg.Models.SQL, "final prompt")
+			llmClient := &llm.OllamaClient{
+				BaseURL:      cfg.OllamaBaseURL,
+				SystemPrompt: llm.AskSystemPrompt,
+				Log:          log,
+				HTTPClient:   &http.Client{Timeout: 120 * time.Second},
 			}
 
-			fmt.Println("SELECT 'stub';")
-			return nil
+			retrievedTables := make(map[string]db.TableSchema)
+
+			for i := 0; i < 3; i++ {
+				var promptBuilder strings.Builder
+				promptBuilder.WriteString(query)
+				if len(retrievedTables) > 0 {
+					promptBuilder.WriteString("\n\nContext:\n")
+					for _, t := range retrievedTables {
+						promptBuilder.WriteString(fmt.Sprintf("-- Table %s: %s\n", t.TableName, strings.ReplaceAll(t.Intent, "\n", " ")))
+					}
+				}
+
+				resp, err := llmClient.Generate(cfg.Models.SQL, promptBuilder.String())
+				if err != nil {
+					return fmt.Errorf("ask reasoning failed: %w", err)
+				}
+
+				trimmed := strings.TrimSpace(resp)
+				if strings.HasPrefix(strings.ToUpper(trimmed), "SEARCH") {
+					tableNames := parseSearchTableNames(trimmed)
+					if len(tableNames) == 0 {
+						return fmt.Errorf("invalid SEARCH response format: %q", trimmed)
+					}
+
+					log.Info("LLM requested schema search", "tables", tableNames)
+					var tables []db.TableSchema
+					for _, tableName := range tableNames {
+						matched, err := store.FindRelevantTables(tableName, 2, llmClient, cfg.Models.Embedding)
+						if err != nil {
+							return fmt.Errorf("vector search failed for table %q: %w", tableName, err)
+						}
+						tables = append(tables, matched...)
+					}
+
+					for _, t := range tables {
+						retrievedTables[t.TableName] = t
+					}
+					continue
+				}
+
+				fmt.Println(resp)
+				return nil
+			}
+
+			return fmt.Errorf("LLM failed to produce a final SQL query within iteration limits")
 		},
 	}
+}
+
+func parseSearchTableNames(output string) []string {
+	rest := strings.TrimSpace(output)
+	if len(rest) < len("SEARCH") || strings.ToUpper(rest[:len("SEARCH")]) != "SEARCH" {
+		return []string{}
+	}
+
+	rest = strings.TrimSpace(rest[len("SEARCH"):])
+	upperRest := strings.ToUpper(rest)
+	if idx := strings.Index(upperRest, "FROM SCHEMA"); idx != -1 {
+		rest = strings.TrimSpace(rest[:idx])
+	}
+
+	rest = strings.TrimSpace(strings.TrimSuffix(rest, ";"))
+	if rest == "" {
+		return []string{}
+	}
+
+	rawNames := strings.Split(rest, ",")
+	names := make([]string, 0, len(rawNames))
+	for _, raw := range rawNames {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		names = append(names, name)
+	}
+
+	return names
 }

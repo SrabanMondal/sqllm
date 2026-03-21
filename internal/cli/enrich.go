@@ -3,9 +3,11 @@ package cli
 import (
 	"database/sql"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/SrabanMondal/text2sql/internal/config"
 	"github.com/SrabanMondal/text2sql/internal/db"
@@ -33,7 +35,7 @@ func newEnrichCommand() *cobra.Command {
 				return fmt.Errorf("failed to get user home dir: %w", err)
 			}
 			storePath := filepath.Join(home, ".sqllm", "schema.db")
-			
+
 			storeDB, err := sql.Open("sqlite3", storePath)
 			if err != nil {
 				return fmt.Errorf("failed to open schema store: %w", err)
@@ -62,7 +64,12 @@ func newEnrichCommand() *cobra.Command {
 			}
 
 			log.Info("processing nodes", "count", len(nodes))
-			llmClient := &llm.StubClient{Log: log}
+			llmClient := &llm.OllamaClient{
+				BaseURL:      cfg.OllamaBaseURL,
+				SystemPrompt: llm.IntentSystemPrompt,
+				Log:          log,
+				HTTPClient:   &http.Client{Timeout: 180 * time.Second},
+			}
 
 			for _, n := range nodes {
 				var intentSource, existingIntent string
@@ -74,38 +81,49 @@ func newEnrichCommand() *cobra.Command {
 					}
 				}
 
+				finalIntent := existingIntent
+
 				if intentSource == "manual" {
-					log.Info("skipping manual intent", "table", n.TableName)
-					continue
-				}
-
-				var b strings.Builder
-				b.WriteString(fmt.Sprintf("Table: %s\nColumns:\n", n.TableName))
-				for _, c := range n.Columns {
-					b.WriteString(fmt.Sprintf("- %s (%s)", c.Name, c.Type))
-					if c.PrimaryKey {
-						b.WriteString(" PK")
+					log.Info("skipping manual intent generation", "table", n.TableName)
+				} else {
+					var b strings.Builder
+					_, _ = fmt.Fprintf(&b, "Table: %s\nColumns:\n", n.TableName)
+					for _, c := range n.Columns {
+						_, _ = fmt.Fprintf(&b, "- %s (%s)", c.Name, c.Type)
+						if c.PrimaryKey {
+							b.WriteString(" PK")
+						}
+						if c.IsForeignKey {
+							_, _ = fmt.Fprintf(&b, " -> %s.%s", c.RefTable, c.RefColumn)
+						}
+						b.WriteString("\n")
 					}
-					if c.IsForeignKey {
-						b.WriteString(fmt.Sprintf(" -> %s.%s", c.RefTable, c.RefColumn))
+
+					if existingIntent != "" {
+						_, _ = fmt.Fprintf(&b, "\nReferenced Intent Context: %s\n", existingIntent)
 					}
-					b.WriteString("\n")
+
+					log.Info("generating intent", "table", n.TableName)
+					intent, err := llmClient.Generate(cfg.Models.Intent, b.String())
+					if err != nil {
+						return fmt.Errorf("failed to generate intent: %w", err)
+					}
+
+					if err := store.UpdateIntent(n.TableName, intent, "auto", 0.60); err != nil {
+						return fmt.Errorf("failed to save intent to store: %w", err)
+					}
+					finalIntent = intent
+					log.Info("saved intent", "table", n.TableName, "intent", intent)
 				}
 
-				if existingIntent != "" {
-					b.WriteString(fmt.Sprintf("\nReferenced Intent Context: %s\n", existingIntent))
-				}
-
-				log.Info("generating intent", "table", n.TableName)
-				intent, err := llmClient.Generate(cfg.Models.Intent, b.String())
+				log.Info("generating embedding", "table", n.TableName)
+				emb, err := llmClient.Embed(cfg.Models.Embedding, finalIntent)
 				if err != nil {
-					return fmt.Errorf("failed to generate intent: %w", err)
+					return fmt.Errorf("failed to generate embedding: %w", err)
 				}
-
-				if err := store.UpdateIntent(n.TableName, intent, "auto", 0.6); err != nil {
-					return fmt.Errorf("failed to save intent to store: %w", err)
+				if err := store.SaveEmbedding(n.TableName, emb); err != nil {
+					return fmt.Errorf("failed to save embedding to store: %w", err)
 				}
-				log.Info("saved intent", "table", n.TableName, "intent", intent)
 			}
 
 			log.Info("enrichment pipeline completed successfully")

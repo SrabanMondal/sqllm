@@ -101,7 +101,7 @@ func newListCommand() *cobra.Command {
 					Selected: "\nSelected: {{ .TableName | green }}\n",
 				},
 			}
-		    idx, _, err := prompt.Run()
+			idx, _, err := prompt.Run()
 			if err != nil {
 				return err
 			}

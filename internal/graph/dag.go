@@ -10,12 +10,12 @@ var ErrNodeNotFound = errors.New("table node not found in graph")
 
 // TableNode represents a single table in the database schema.
 type TableNode struct {
-	TableName string
-	Columns   []db.ColumnData
-	Intent    string    // Generated natural language summary
-	IntentSource string
+	TableName        string
+	Columns          []db.ColumnData
+	Intent           string // Generated natural language summary
+	IntentSource     string
 	IntentConfidence float64
-	Embedding []float32 // Vector embedding
+	Embedding        []float32 // Vector embedding
 
 	References   []*TableNode
 	ReferencedBy []*TableNode
