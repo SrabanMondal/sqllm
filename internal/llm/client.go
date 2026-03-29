@@ -32,6 +32,7 @@ type generateRequest struct {
 	Prompt string `json:"prompt"`
 	System string `json:"system,omitempty"`
 	Stream bool   `json:"stream"`
+	Format any    `json:"format,omitempty"`
 }
 
 type generateResponse struct {
@@ -40,17 +41,71 @@ type generateResponse struct {
 }
 
 type embedRequest struct {
-	Model  string `json:"model"`
+	Model string `json:"model"`
 	Input string `json:"input"`
 }
 
 type embedResponse struct {
 	Embeddings [][]float32 `json:"embeddings"`
-	Error     string    `json:"error,omitempty"`
+	Error      string      `json:"error,omitempty"`
 }
 
 // Generate executes a non-streaming text generation request against the Ollama /api/generate endpoint.
 func (c *OllamaClient) Generate(model string, prompt string) (string, error) {
+	response, err := c.generateRaw(model, prompt, nil)
+	if err != nil {
+		return "", err
+	}
+
+	return response, nil
+}
+
+// GenerateIntent requests a strict JSON payload with intent text and confidence score.
+func (c *OllamaClient) GenerateIntent(model string, prompt string) (string, float64, error) {
+	format := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"intent": map[string]any{"type": "string"},
+			"conf_score": map[string]any{
+				"type":    "number",
+				"minimum": 0,
+				"maximum": 1,
+			},
+		},
+		"required": []string{"intent", "conf_score"},
+	}
+
+	responseText, err := c.generateRaw(model, prompt, format)
+	if err != nil {
+		return "", 0, err
+	}
+
+	var payload struct {
+		Intent    *string  `json:"intent"`
+		ConfScore *float64 `json:"conf_score"`
+	}
+	if err := json.Unmarshal([]byte(responseText), &payload); err != nil {
+		return "", 0, fmt.Errorf("LLM intent response parse failed: %w", err)
+	}
+	if payload.Intent == nil || strings.TrimSpace(*payload.Intent) == "" {
+		return "", 0, errors.New("LLM intent response is missing field intent")
+	}
+	if payload.ConfScore == nil {
+		return "", 0, errors.New("LLM intent response is missing field conf_score")
+	}
+
+	confidence := *payload.ConfScore
+	if confidence < 0 {
+		confidence = 0
+	}
+	if confidence > 1 {
+		confidence = 1
+	}
+
+	return strings.TrimSpace(*payload.Intent), confidence, nil
+}
+
+func (c *OllamaClient) generateRaw(model string, prompt string, format any) (string, error) {
 	if strings.TrimSpace(c.BaseURL) == "" {
 		return "", errors.New("LLM API request failed: BaseURL is missing or invalid")
 	}
@@ -60,6 +115,7 @@ func (c *OllamaClient) Generate(model string, prompt string) (string, error) {
 		Prompt: prompt,
 		System: c.SystemPrompt,
 		Stream: false,
+		Format: format,
 	}
 
 	c.Log.Info("sending LLM generate request",
@@ -120,7 +176,7 @@ func (c *OllamaClient) Embed(model string, input string) ([]float32, error) {
 	}
 
 	reqBody := embedRequest{
-		Model:  model,
+		Model: model,
 		Input: input,
 	}
 
@@ -163,11 +219,11 @@ func (c *OllamaClient) Embed(model string, input string) ([]float32, error) {
 	}
 
 	if parsed.Error != "" {
-			c.Log.Error("LLM API request failed (API error)", "error", parsed.Error)
-			return nil, fmt.Errorf("LLM API request failed: %s", parsed.Error)
-		}
+		c.Log.Error("LLM API request failed (API error)", "error", parsed.Error)
+		return nil, fmt.Errorf("LLM API request failed: %s", parsed.Error)
+	}
 
-		if len(parsed.Embeddings) == 0 || len(parsed.Embeddings[0]) == 0 {
+	if len(parsed.Embeddings) == 0 || len(parsed.Embeddings[0]) == 0 {
 		return nil, fmt.Errorf("empty embedding returned")
 	}
 

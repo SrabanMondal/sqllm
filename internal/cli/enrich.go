@@ -11,7 +11,6 @@ import (
 
 	"github.com/SrabanMondal/text2sql/internal/config"
 	"github.com/SrabanMondal/text2sql/internal/db"
-	"github.com/SrabanMondal/text2sql/internal/graph"
 	"github.com/SrabanMondal/text2sql/internal/llm"
 	"github.com/SrabanMondal/text2sql/pkg/logger"
 	"github.com/spf13/cobra"
@@ -48,22 +47,7 @@ func newEnrichCommand() *cobra.Command {
 				return fmt.Errorf("failed to load SQLite tables: %w", err)
 			}
 
-			graphMgr := graph.NewSchemaGraph()
-			for _, t := range tables {
-				_ = graphMgr.AddNode(t.TableName, t.Columns)
-			}
-			for _, t := range tables {
-				for _, fk := range t.ForeignKeys {
-					_ = graphMgr.AddEdge(fk.FromTable, fk.ToTable)
-				}
-			}
-
-			nodes, err := graphMgr.TopologicalSort()
-			if err != nil {
-				return fmt.Errorf("topological sort failed: %w", err)
-			}
-
-			log.Info("processing nodes", "count", len(nodes))
+			log.Info("processing tables", "count", len(tables))
 			llmClient := &llm.OllamaClient{
 				BaseURL:      cfg.OllamaBaseURL,
 				SystemPrompt: llm.IntentSystemPrompt,
@@ -71,62 +55,58 @@ func newEnrichCommand() *cobra.Command {
 				HTTPClient:   &http.Client{Timeout: 180 * time.Second},
 			}
 
-			for _, n := range nodes {
-				var intentSource, existingIntent string
-				for _, t := range tables {
-					if t.TableName == n.TableName {
-						intentSource = t.IntentSource
-						existingIntent = t.Intent
-						break
-					}
+			generatedCount := 0
+			totalConfidence := 0.0
+
+			for _, table := range tables {
+				existingIntent := strings.TrimSpace(table.Intent)
+				if existingIntent != "" {
+					log.Info("skipping table with existing intent", "table", table.TableName)
+					continue
 				}
 
-				finalIntent := existingIntent
-
-				if intentSource == "manual" {
-					log.Info("skipping manual intent generation", "table", n.TableName)
-				} else {
-					var b strings.Builder
-					_, _ = fmt.Fprintf(&b, "Table: %s\nColumns:\n", n.TableName)
-					for _, c := range n.Columns {
-						_, _ = fmt.Fprintf(&b, "- %s (%s)", c.Name, c.Type)
-						if c.PrimaryKey {
-							b.WriteString(" PK")
-						}
-						if c.IsForeignKey {
-							_, _ = fmt.Fprintf(&b, " -> %s.%s", c.RefTable, c.RefColumn)
-						}
-						b.WriteString("\n")
+				var promptBuilder strings.Builder
+				_, _ = fmt.Fprintf(&promptBuilder, "Table: %s\nColumns:\n", table.TableName)
+				for _, col := range table.Columns {
+					_, _ = fmt.Fprintf(&promptBuilder, "- %s (%s)", col.Name, col.Type)
+					if col.PrimaryKey {
+						promptBuilder.WriteString(" PK")
 					}
-
-					if existingIntent != "" {
-						_, _ = fmt.Fprintf(&b, "\nReferenced Intent Context: %s\n", existingIntent)
+					if col.IsForeignKey {
+						_, _ = fmt.Fprintf(&promptBuilder, " -> %s.%s", col.RefTable, col.RefColumn)
 					}
-
-					log.Info("generating intent", "table", n.TableName)
-					intent, err := llmClient.Generate(cfg.Models.Intent, b.String())
-					if err != nil {
-						return fmt.Errorf("failed to generate intent: %w", err)
-					}
-
-					if err := store.UpdateIntent(n.TableName, intent, "auto", 0.60); err != nil {
-						return fmt.Errorf("failed to save intent to store: %w", err)
-					}
-					finalIntent = intent
-					log.Info("saved intent", "table", n.TableName, "intent", intent)
+					promptBuilder.WriteString("\n")
 				}
 
-				log.Info("generating embedding", "table", n.TableName)
-				emb, err := llmClient.Embed(cfg.Models.Embedding, finalIntent)
+				log.Info("generating intent", "table", table.TableName)
+				intent, confidence, err := llmClient.GenerateIntent(cfg.Models.Intent, promptBuilder.String())
 				if err != nil {
-					return fmt.Errorf("failed to generate embedding: %w", err)
+					return fmt.Errorf("failed to generate intent: %w", err)
 				}
-				if err := store.SaveEmbedding(n.TableName, emb); err != nil {
-					return fmt.Errorf("failed to save embedding to store: %w", err)
+
+				if err := store.UpdateIntent(table.TableName, intent, "auto", confidence); err != nil {
+					return fmt.Errorf("failed to save intent to store: %w", err)
 				}
+
+				generatedCount++
+				totalConfidence += confidence
+				log.Info("saved intent", "table", table.TableName, "confidence", confidence)
 			}
 
-			log.Info("enrichment pipeline completed successfully")
+			averageConfidence := 0.0
+			if generatedCount > 0 {
+				averageConfidence = totalConfidence / float64(generatedCount)
+			}
+
+			log.Info(
+				"enrichment pipeline completed successfully",
+				"tables_processed",
+				len(tables),
+				"intents_generated",
+				generatedCount,
+				"average_confidence",
+				averageConfidence,
+			)
 			return nil
 		},
 	}

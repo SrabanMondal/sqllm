@@ -3,9 +3,12 @@
 package db
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"sort"
 )
 
 // ForeignKey describes one directed relationship between two table columns.
@@ -38,11 +41,23 @@ type TableSchema struct {
 	IntentSource     string
 	IntentConfidence float64
 	Embedding        []float32
+	SchemaHash       string
+}
+
+// IncrementalScanResult contains table-level scan change classification.
+type IncrementalScanResult struct {
+	ChangedTables   []TableSchema
+	CurrentTableSet []string
+	TotalTables     int
+	UnchangedTables int
+	UpdatedTables   int
+	NewTables       int
 }
 
 // SchemaExtractor abstracts metadata extraction from a target SQL database.
 type SchemaExtractor interface {
 	ExtractSchema() ([]TableSchema, error)
+	ExtractSchemaIncremental(existing []TableSchema) (*IncrementalScanResult, error)
 }
 
 // DBExtractor connects to a database and extracts schema.
@@ -64,6 +79,117 @@ func (e *DBExtractor) ExtractSchema() ([]TableSchema, error) {
 	default:
 		return nil, fmt.Errorf("unsupported database driver: %s", e.Driver)
 	}
+}
+
+// ExtractSchemaIncremental extracts the full DB schema and returns only new or updated tables.
+func (e *DBExtractor) ExtractSchemaIncremental(existing []TableSchema) (*IncrementalScanResult, error) {
+	extracted, err := e.ExtractSchema()
+	if err != nil {
+		return nil, err
+	}
+
+	existingByName := make(map[string]TableSchema, len(existing))
+	for _, table := range existing {
+		existingByName[table.TableName] = table
+	}
+
+	result := &IncrementalScanResult{
+		ChangedTables:   make([]TableSchema, 0),
+		CurrentTableSet: make([]string, 0, len(extracted)),
+		TotalTables:     len(extracted),
+	}
+
+	for _, table := range extracted {
+		table.SchemaHash = ComputeTableSchemaHash(table)
+		result.CurrentTableSet = append(result.CurrentTableSet, table.TableName)
+
+		stored, exists := existingByName[table.TableName]
+		if !exists {
+			result.NewTables++
+			result.ChangedTables = append(result.ChangedTables, table)
+			continue
+		}
+
+		storedHash := stored.SchemaHash
+		if storedHash == "" {
+			storedHash = ComputeTableSchemaHash(stored)
+		}
+
+		if storedHash == table.SchemaHash {
+			result.UnchangedTables++
+			continue
+		}
+
+		result.UpdatedTables++
+		result.ChangedTables = append(result.ChangedTables, table)
+	}
+
+	sort.Strings(result.CurrentTableSet)
+	return result, nil
+}
+
+// ComputeTableSchemaHash produces a deterministic hash for table structure comparison.
+func ComputeTableSchemaHash(table TableSchema) string {
+	columns := append([]ColumnData(nil), table.Columns...)
+	sort.Slice(columns, func(i, j int) bool {
+		if columns[i].Name != columns[j].Name {
+			return columns[i].Name < columns[j].Name
+		}
+		if columns[i].Type != columns[j].Type {
+			return columns[i].Type < columns[j].Type
+		}
+		return columns[i].RefColumn < columns[j].RefColumn
+	})
+
+	foreignKeys := append([]ForeignKey(nil), table.ForeignKeys...)
+	sort.Slice(foreignKeys, func(i, j int) bool {
+		if foreignKeys[i].FromTable != foreignKeys[j].FromTable {
+			return foreignKeys[i].FromTable < foreignKeys[j].FromTable
+		}
+		if foreignKeys[i].FromColumn != foreignKeys[j].FromColumn {
+			return foreignKeys[i].FromColumn < foreignKeys[j].FromColumn
+		}
+		if foreignKeys[i].ToTable != foreignKeys[j].ToTable {
+			return foreignKeys[i].ToTable < foreignKeys[j].ToTable
+		}
+		return foreignKeys[i].ToColumn < foreignKeys[j].ToColumn
+	})
+
+	hasher := sha256.New()
+	_, _ = fmt.Fprintf(hasher, "table|%s\n", table.TableName)
+	for _, col := range columns {
+		defaultValue := ""
+		if col.DefaultVal != nil {
+			defaultValue = *col.DefaultVal
+		}
+
+		_, _ = fmt.Fprintf(
+			hasher,
+			"column|%s|%s|%t|%s|%t|%t|%s|%s|%s\n",
+			col.Name,
+			col.Type,
+			col.NotNull,
+			defaultValue,
+			col.PrimaryKey,
+			col.IsForeignKey,
+			col.RefTable,
+			col.RefColumn,
+			col.SemanticHint,
+		)
+	}
+
+	for _, fk := range foreignKeys {
+		_, _ = fmt.Fprintf(
+			hasher,
+			"fk|%s|%s|%s|%s\n",
+			fk.FromTable,
+			fk.FromColumn,
+			fk.ToTable,
+			fk.ToColumn,
+		)
+	}
+
+	return hex.EncodeToString(hasher.Sum(nil))
 }
 
 func (e *DBExtractor) extractPostgres() ([]TableSchema, error) {

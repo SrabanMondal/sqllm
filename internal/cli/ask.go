@@ -54,15 +54,43 @@ func newAskCommand() *cobra.Command {
 			}
 
 			retrievedTables := make(map[string]db.TableSchema)
+			var searchFailedMsg string
 
 			for i := 0; i < 3; i++ {
 				var promptBuilder strings.Builder
 				promptBuilder.WriteString(query)
+
 				if len(retrievedTables) > 0 {
-					promptBuilder.WriteString("\n\nContext:\n")
+					promptBuilder.WriteString("\n\nRetrieved Context:\n")
 					for _, t := range retrievedTables {
-						promptBuilder.WriteString(fmt.Sprintf("-- Table %s: %s\n", t.TableName, strings.ReplaceAll(t.Intent, "\n", " ")))
+						promptBuilder.WriteString(fmt.Sprintf("-- Table: %s\n", t.TableName))
+						promptBuilder.WriteString(fmt.Sprintf("Schema Intent: %s\n", strings.ReplaceAll(t.Intent, "\n", " ")))
+						promptBuilder.WriteString("Columns:\n")
+						for _, col := range t.Columns {
+							pk := ""
+							if col.PrimaryKey {
+								pk = " PK"
+							}
+							promptBuilder.WriteString(fmt.Sprintf("  - %s (%s)%s\n", col.Name, col.Type, pk))
+						}
+
+						if len(t.ForeignKeys) > 0 {
+							promptBuilder.WriteString("Foreign Keys:\n")
+							for _, fk := range t.ForeignKeys {
+								refIntent := "unknown"
+								if refTbl, err := store.GetTableByName(fk.ToTable); err == nil && refTbl != nil {
+									refIntent = strings.ReplaceAll(refTbl.Intent, "\n", " ")
+								}
+								promptBuilder.WriteString(fmt.Sprintf("  - %s references %s.%s (Intent: %s)\n", fk.FromColumn, fk.ToTable, fk.ToColumn, refIntent))
+							}
+						}
+						promptBuilder.WriteString("\n")
 					}
+				}
+
+				if searchFailedMsg != "" {
+					promptBuilder.WriteString(searchFailedMsg)
+					searchFailedMsg = "" // Clear it for next iteration
 				}
 
 				resp, err := llmClient.Generate(cfg.Models.SQL, promptBuilder.String())
@@ -87,8 +115,13 @@ func newAskCommand() *cobra.Command {
 						tables = append(tables, matched...)
 					}
 
-					for _, t := range tables {
-						retrievedTables[t.TableName] = t
+					if len(tables) == 0 {
+						log.Info("no tables met the 0.75 similarity threshold")
+						searchFailedMsg = fmt.Sprintf("\n\nSystem Note: The SEARCH for %v returned no tables matching the minimum relevance threshold. Please infer or try alternate keywords.", tableNames)
+					} else {
+						for _, t := range tables {
+							retrievedTables[t.TableName] = t
+						}
 					}
 					continue
 				}

@@ -61,20 +61,52 @@ func newScanCommand() *cobra.Command {
 				return fmt.Errorf("failed to initialize schema store: %w", err)
 			}
 
+			existingTables, err := store.GetTables()
+			if err != nil {
+				return fmt.Errorf("failed to load existing schema tables: %w", err)
+			}
+
 			ext := &db.DBExtractor{DB: targetDB, Driver: driver, Log: log}
 
-			schemas, err := ext.ExtractSchema()
-			// fmt.Printf("Extracted %d tables\n", len(schemas))
-			// fmt.Printf("Tables: %v\n", schemas)
+			scanResult, err := ext.ExtractSchemaIncremental(existingTables)
 			if err != nil {
 				return fmt.Errorf("failed to extract schema: %w", err)
 			}
 
-			if err := store.SaveTables(schemas); err != nil {
-				return fmt.Errorf("failed to save schema tables: %w", err)
+			extractedSet := make(map[string]struct{}, len(scanResult.CurrentTableSet))
+			for _, tableName := range scanResult.CurrentTableSet {
+				extractedSet[tableName] = struct{}{}
 			}
 
-			log.Info("scan completed successfully", "tables", len(schemas))
+			deletedTables := 0
+			for _, existingTable := range existingTables {
+				if _, stillExists := extractedSet[existingTable.TableName]; stillExists {
+					continue
+				}
+
+				if err := store.DeleteTable(existingTable.TableName); err != nil {
+					return fmt.Errorf("failed to delete removed table %q: %w", existingTable.TableName, err)
+				}
+				deletedTables++
+			}
+
+			if err := store.SaveTables(scanResult.ChangedTables); err != nil {
+				return fmt.Errorf("failed to save changed schema tables: %w", err)
+			}
+
+			log.Info(
+				"scan completed successfully",
+				"total_tables_in_db",
+				scanResult.TotalTables,
+				"unchanged_tables",
+				scanResult.UnchangedTables,
+				"updated_tables",
+				scanResult.UpdatedTables,
+				"new_tables",
+				scanResult.NewTables,
+				"deleted_tables",
+				deletedTables,
+			)
 			return nil
 		},
 	}

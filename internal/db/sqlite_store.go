@@ -3,7 +3,7 @@ package db
 
 import (
 	"database/sql"
-	"encoding/json"
+	"encoding/binary"
 	"fmt"
 	"log/slog"
 	"math"
@@ -17,6 +17,7 @@ import (
 type Store interface {
 	InitSchema() error
 	SaveTables(schemas []TableSchema) error
+	DeleteTable(tableName string) error
 	GetTables() ([]TableSchema, error)
 	GetTableByName(tName string) (*TableSchema, error)
 	GetTablesByFilter(missingIntent, autoIntent, manualIntent bool, search string) ([]TableSchema, error)
@@ -45,7 +46,8 @@ func (s *SQLiteStore) InitSchema() error {
 		intent TEXT,
 		intent_source TEXT,
 		intent_confidence REAL,
-		embedding BLOB
+		embedding BLOB,
+		hash TEXT
 	);
 
 	CREATE TABLE IF NOT EXISTS columns (
@@ -70,24 +72,34 @@ func (s *SQLiteStore) InitSchema() error {
 		to_column TEXT
 	);
 	`
-	_, err := s.DB.Exec(query)
-	return err
+	if _, err := s.DB.Exec(query); err != nil {
+		return err
+	}
+
+	if err := s.ensureHashColumn(); err != nil {
+		return err
+	}
+
+	if err := s.ensureIntentConfidenceColumn(); err != nil {
+		return err
+	}
+
+	return s.ensureEmbeddingBlobColumn()
 }
 
 func (s *SQLiteStore) SaveTables(schemas []TableSchema) error {
 	s.Log.Info("saving schema tables to store", "count", len(schemas))
+	if len(schemas) == 0 {
+		return nil
+	}
+
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback() // rollbacks if not committed
 
-	// For simplicity, we can clear existing and replace, since ExtractSchema captures the current state
-	_, _ = tx.Exec("DELETE FROM tables")
-	_, _ = tx.Exec("DELETE FROM columns")
-	_, _ = tx.Exec("DELETE FROM relationships")
-
-	stmtTable, err := tx.Prepare("INSERT INTO tables (name, intent, intent_source, intent_confidence) VALUES (?, ?, ?, ?)")
+	stmtTable, err := tx.Prepare("INSERT INTO tables (name, intent, intent_source, intent_confidence, hash) VALUES (?, ?, ?, ?, ?)")
 	if err != nil {
 		return err
 	}
@@ -108,12 +120,15 @@ func (s *SQLiteStore) SaveTables(schemas []TableSchema) error {
 	defer stmtRel.Close()
 
 	for _, ts := range schemas {
-		res, err := stmtTable.Exec(ts.TableName, ts.Intent, ts.IntentSource, ts.IntentConfidence)
+		if err := s.deleteTableForUpsertTx(tx, ts.TableName); err != nil {
+			return err
+		}
+
+		res, err := stmtTable.Exec(ts.TableName, ts.Intent, ts.IntentSource, ts.IntentConfidence, ts.SchemaHash)
 		if err != nil {
 			return err
 		}
 		tableID, _ := res.LastInsertId()
-		// fmt.Println("Columns for table:", ts.Columns)
 
 		for _, col := range ts.Columns {
 			_, err = stmtCol.Exec(tableID, col.Name, col.Type, col.NotNull, col.DefaultVal, col.PrimaryKey, col.IsForeignKey, col.RefTable, col.RefColumn, col.SemanticHint)
@@ -129,6 +144,128 @@ func (s *SQLiteStore) SaveTables(schemas []TableSchema) error {
 			}
 		}
 	}
+	return tx.Commit()
+}
+
+func (s *SQLiteStore) deleteTableForUpsertTx(tx *sql.Tx, tableName string) error {
+	if _, err := tx.Exec("DELETE FROM relationships WHERE from_table = ?", tableName); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM columns WHERE table_id IN (SELECT id FROM tables WHERE name = ?)", tableName); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM tables WHERE name = ?", tableName); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func (s *SQLiteStore) deleteTableFullyTx(tx *sql.Tx, tableName string) error {
+	if _, err := tx.Exec("DELETE FROM relationships WHERE from_table = ? OR to_table = ?", tableName, tableName); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM columns WHERE table_id IN (SELECT id FROM tables WHERE name = ?)", tableName); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM tables WHERE name = ?", tableName); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func (s *SQLiteStore) ensureHashColumn() error {
+	return s.ensureColumnExists("tables", "hash", "TEXT")
+}
+
+func (s *SQLiteStore) ensureIntentConfidenceColumn() error {
+	return s.ensureColumnExists("tables", "intent_confidence", "REAL")
+}
+
+func (s *SQLiteStore) ensureEmbeddingBlobColumn() error {
+	rows, err := s.DB.Query("PRAGMA table_info(tables)")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	foundEmbedding := false
+	for rows.Next() {
+		var cid int
+		var name string
+		var declaredType string
+		var notNull int
+		var defaultValue sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &declaredType, &notNull, &defaultValue, &pk); err != nil {
+			return err
+		}
+
+		if name != "embedding" {
+			continue
+		}
+
+		foundEmbedding = true
+		if strings.ToUpper(strings.TrimSpace(declaredType)) != "BLOB" {
+			return fmt.Errorf("invalid tables.embedding column type %q: expected BLOB", declaredType)
+		}
+		break
+	}
+
+	if !foundEmbedding {
+		if _, err := s.DB.Exec("ALTER TABLE tables ADD COLUMN embedding BLOB"); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (s *SQLiteStore) ensureColumnExists(tableName, columnName, columnType string) error {
+	rows, err := s.DB.Query(fmt.Sprintf("PRAGMA table_info(%s)", tableName))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	hasColumn := false
+	for rows.Next() {
+		var cid int
+		var name string
+		var columnType string
+		var notNull int
+		var defaultValue sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &pk); err != nil {
+			return err
+		}
+		if name == columnName {
+			hasColumn = true
+			break
+		}
+	}
+
+	if hasColumn {
+		return nil
+	}
+
+	query := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", tableName, columnName, columnType)
+	_, err = s.DB.Exec(query)
+	return err
+}
+
+func (s *SQLiteStore) DeleteTable(tableName string) error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if err := s.deleteTableFullyTx(tx, tableName); err != nil {
+		return err
+	}
+
 	return tx.Commit()
 }
 
@@ -148,8 +285,9 @@ func (s *SQLiteStore) getTablesInternal(query string, args ...any) ([]TableSchem
 		var intent, source sql.NullString
 		var conf sql.NullFloat64
 		var emb []byte
+		var hash sql.NullString
 
-		if err := rows.Scan(&id, &name, &intent, &source, &conf, &emb); err != nil {
+		if err := rows.Scan(&id, &name, &intent, &source, &conf, &emb, &hash); err != nil {
 			return nil, err
 		}
 
@@ -165,10 +303,14 @@ func (s *SQLiteStore) getTablesInternal(query string, args ...any) ([]TableSchem
 			ts.IntentConfidence = conf.Float64
 		}
 		if len(emb) > 0 {
-			var fl []float32
-			if err := json.Unmarshal(emb, &fl); err == nil {
-				ts.Embedding = fl
+			decodedEmbedding, err := decodeEmbedding(emb)
+			if err != nil {
+				return nil, fmt.Errorf("failed to decode embedding for table %q: %w", name, err)
 			}
+			ts.Embedding = decodedEmbedding
+		}
+		if hash.Valid {
+			ts.SchemaHash = hash.String
 		}
 
 		tables = append(tables, ts)
@@ -259,12 +401,12 @@ func (s *SQLiteStore) getTablesInternal(query string, args ...any) ([]TableSchem
 }
 
 func (s *SQLiteStore) GetTables() ([]TableSchema, error) {
-	return s.getTablesInternal("SELECT id, name, intent, intent_source, intent_confidence, embedding FROM tables ORDER BY name")
+	return s.getTablesInternal("SELECT id, name, intent, intent_source, intent_confidence, embedding, hash FROM tables ORDER BY name")
 }
 
 func (s *SQLiteStore) GetTableByName(tName string) (*TableSchema, error) {
 	tables, err := s.getTablesInternal(
-		"SELECT id, name, intent, intent_source, intent_confidence, embedding FROM tables WHERE name = ? LIMIT 1",
+		"SELECT id, name, intent, intent_source, intent_confidence, embedding, hash FROM tables WHERE name = ? LIMIT 1",
 		tName,
 	)
 	if err != nil {
@@ -305,7 +447,7 @@ func (s *SQLiteStore) GetTablesByFilter(missingIntent, autoIntent, manualIntent 
 		args = append(args, search+"%")
 	}
 
-	query := "SELECT id, name, intent, intent_source, intent_confidence, embedding FROM tables" + whereClause + " ORDER BY name"
+	query := "SELECT id, name, intent, intent_source, intent_confidence, embedding, hash FROM tables" + whereClause + " ORDER BY name"
 	return s.getTablesInternal(query, args...)
 }
 
@@ -315,8 +457,12 @@ func (s *SQLiteStore) UpdateIntent(tableName, intent, source string, confidence 
 }
 
 func (s *SQLiteStore) SaveEmbedding(tableName string, vector []float32) error {
-	b, _ := json.Marshal(vector)
-	_, err := s.DB.Exec("UPDATE tables SET embedding = ? WHERE name = ?", b, tableName)
+	b, err := encodeEmbedding(vector)
+	if err != nil {
+		return fmt.Errorf("failed to encode embedding for table %q: %w", tableName, err)
+	}
+
+	_, err = s.DB.Exec("UPDATE tables SET embedding = ? WHERE name = ?", b, tableName)
 	return err
 }
 
@@ -327,16 +473,21 @@ func (s *SQLiteStore) FindRelevantTables(query string, topK int, embedder llm.Cl
 		return nil, fmt.Errorf("failed to generate embedding: %w", err)
 	}
 
-	vecJSON, _ := json.Marshal(queryEmb)
+	queryEmbeddingBytes, err := encodeEmbedding(queryEmb)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encode query embedding: %w", err)
+	}
+
 	sqlQuery := `
-		SELECT id, name, intent, intent_source, intent_confidence, embedding 
+		SELECT id, name, intent, intent_source, intent_confidence, embedding, hash 
 		FROM tables 
+		WHERE vec_distance_cosine(embedding, ?) <= 0.25
 		ORDER BY vec_distance_cosine(embedding, ?) 
 		LIMIT ?
 	`
 
-	tables, err := s.getTablesInternal(sqlQuery, string(vecJSON), topK)
-	if err == nil && len(tables) > 0 {
+	tables, err := s.getTablesInternal(sqlQuery, queryEmbeddingBytes, queryEmbeddingBytes, topK)
+	if err == nil {
 		return tables, nil
 	}
 
@@ -356,7 +507,9 @@ func (s *SQLiteStore) FindRelevantTables(query string, topK int, embedder llm.Cl
 	for _, t := range allTables {
 		if len(t.Embedding) > 0 {
 			score := cosineSimilarity(queryEmb, t.Embedding)
-			scored = append(scored, scoredTable{Table: t, Score: score})
+			if score >= 0.75 {
+				scored = append(scored, scoredTable{Table: t, Score: score})
+			}
 		}
 	}
 
@@ -385,4 +538,33 @@ func cosineSimilarity(a, b []float32) float32 {
 		return 0
 	}
 	return dot / (float32(math.Sqrt(float64(magA))) * float32(math.Sqrt(float64(magB))))
+}
+
+func encodeEmbedding(vector []float32) ([]byte, error) {
+	if len(vector) == 0 {
+		return []byte{}, nil
+	}
+
+	b := make([]byte, len(vector)*4)
+	for i, v := range vector {
+		binary.LittleEndian.PutUint32(b[i*4:], math.Float32bits(v))
+	}
+
+	return b, nil
+}
+
+func decodeEmbedding(data []byte) ([]float32, error) {
+	if len(data) == 0 {
+		return []float32{}, nil
+	}
+	if len(data)%4 != 0 {
+		return nil, fmt.Errorf("invalid embedding blob length %d: expected multiple of 4", len(data))
+	}
+
+	vector := make([]float32, len(data)/4)
+	for i := range vector {
+		vector[i] = math.Float32frombits(binary.LittleEndian.Uint32(data[i*4:]))
+	}
+
+	return vector, nil
 }

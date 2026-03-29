@@ -62,7 +62,7 @@ STRICT OUTPUT FORMAT
 - Output must be a single statement only`
 
 	// IntentSystemPrompt guides table intent summarization during scan.
-	IntentSystemPrompt =  `You are an embedding text generator.
+	IntentSystemPrompt = `You are an embedding text generator.
 
 Task:
 Generate a concise semantic intent description of a database table.
