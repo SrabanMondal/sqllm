@@ -43,6 +43,7 @@ func (s *SQLiteStore) InitSchema() error {
 	CREATE TABLE IF NOT EXISTS tables (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		name TEXT UNIQUE NOT NULL,
+		label TEXT,
 		intent TEXT,
 		intent_source TEXT,
 		intent_confidence REAL,
@@ -80,6 +81,10 @@ func (s *SQLiteStore) InitSchema() error {
 		return err
 	}
 
+	if err := s.ensureLabelColumn(); err != nil {
+		return err
+	}
+
 	if err := s.ensureIntentConfidenceColumn(); err != nil {
 		return err
 	}
@@ -99,7 +104,7 @@ func (s *SQLiteStore) SaveTables(schemas []TableSchema) error {
 	}
 	defer tx.Rollback() // rollbacks if not committed
 
-	stmtTable, err := tx.Prepare("INSERT INTO tables (name, intent, intent_source, intent_confidence, hash) VALUES (?, ?, ?, ?, ?)")
+	stmtTable, err := tx.Prepare("INSERT INTO tables (name, label, intent, intent_source, intent_confidence, hash) VALUES (?, ?, ?, ?, ?, ?)")
 	if err != nil {
 		return err
 	}
@@ -124,7 +129,7 @@ func (s *SQLiteStore) SaveTables(schemas []TableSchema) error {
 			return err
 		}
 
-		res, err := stmtTable.Exec(ts.TableName, ts.Intent, ts.IntentSource, ts.IntentConfidence, ts.SchemaHash)
+		res, err := stmtTable.Exec(ts.TableName, ts.Label, ts.Intent, ts.IntentSource, ts.IntentConfidence, ts.SchemaHash)
 		if err != nil {
 			return err
 		}
@@ -177,6 +182,10 @@ func (s *SQLiteStore) deleteTableFullyTx(tx *sql.Tx, tableName string) error {
 
 func (s *SQLiteStore) ensureHashColumn() error {
 	return s.ensureColumnExists("tables", "hash", "TEXT")
+}
+
+func (s *SQLiteStore) ensureLabelColumn() error {
+	return s.ensureColumnExists("tables", "label", "TEXT")
 }
 
 func (s *SQLiteStore) ensureIntentConfidenceColumn() error {
@@ -233,11 +242,11 @@ func (s *SQLiteStore) ensureColumnExists(tableName, columnName, columnType strin
 	for rows.Next() {
 		var cid int
 		var name string
-		var columnType string
+		var declaredType string
 		var notNull int
 		var defaultValue sql.NullString
 		var pk int
-		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &pk); err != nil {
+		if err := rows.Scan(&cid, &name, &declaredType, &notNull, &defaultValue, &pk); err != nil {
 			return err
 		}
 		if name == columnName {
@@ -282,16 +291,20 @@ func (s *SQLiteStore) getTablesInternal(query string, args ...any) ([]TableSchem
 	for rows.Next() {
 		var id int64
 		var name string
+		var label sql.NullString
 		var intent, source sql.NullString
 		var conf sql.NullFloat64
 		var emb []byte
 		var hash sql.NullString
 
-		if err := rows.Scan(&id, &name, &intent, &source, &conf, &emb, &hash); err != nil {
+		if err := rows.Scan(&id, &name, &label, &intent, &source, &conf, &emb, &hash); err != nil {
 			return nil, err
 		}
 
 		ts := &TableSchema{TableName: name}
+		if label.Valid {
+			ts.Label = label.String
+		}
 
 		if intent.Valid {
 			ts.Intent = intent.String
@@ -401,12 +414,12 @@ func (s *SQLiteStore) getTablesInternal(query string, args ...any) ([]TableSchem
 }
 
 func (s *SQLiteStore) GetTables() ([]TableSchema, error) {
-	return s.getTablesInternal("SELECT id, name, intent, intent_source, intent_confidence, embedding, hash FROM tables ORDER BY name")
+	return s.getTablesInternal("SELECT id, name, label, intent, intent_source, intent_confidence, embedding, hash FROM tables ORDER BY name")
 }
 
 func (s *SQLiteStore) GetTableByName(tName string) (*TableSchema, error) {
 	tables, err := s.getTablesInternal(
-		"SELECT id, name, intent, intent_source, intent_confidence, embedding, hash FROM tables WHERE name = ? LIMIT 1",
+		"SELECT id, name, label, intent, intent_source, intent_confidence, embedding, hash FROM tables WHERE name = ? LIMIT 1",
 		tName,
 	)
 	if err != nil {
@@ -447,12 +460,27 @@ func (s *SQLiteStore) GetTablesByFilter(missingIntent, autoIntent, manualIntent 
 		args = append(args, search+"%")
 	}
 
-	query := "SELECT id, name, intent, intent_source, intent_confidence, embedding, hash FROM tables" + whereClause + " ORDER BY name"
+	query := "SELECT id, name, label, intent, intent_source, intent_confidence, embedding, hash FROM tables" + whereClause + " ORDER BY name"
 	return s.getTablesInternal(query, args...)
 }
 
 func (s *SQLiteStore) UpdateIntent(tableName, intent, source string, confidence float64) error {
 	_, err := s.DB.Exec("UPDATE tables SET intent = ?, intent_source = ?, intent_confidence = ? WHERE name = ?", intent, source, confidence, tableName)
+	return err
+}
+
+func (s *SQLiteStore) UpdateTableLabel(tableName, label string) error {
+	_, err := s.DB.Exec("UPDATE tables SET label = ? WHERE name = ?", label, tableName)
+	return err
+}
+
+func (s *SQLiteStore) UpdateColumnHint(tableName, columnName, hint string) error {
+	_, err := s.DB.Exec(
+		"UPDATE columns SET semantic_hint = ? WHERE table_id IN (SELECT id FROM tables WHERE name = ?) AND name = ?",
+		hint,
+		tableName,
+		columnName,
+	)
 	return err
 }
 
@@ -479,7 +507,7 @@ func (s *SQLiteStore) FindRelevantTables(query string, topK int, embedder llm.Cl
 	}
 
 	sqlQuery := `
-		SELECT id, name, intent, intent_source, intent_confidence, embedding, hash 
+		SELECT id, name, label, intent, intent_source, intent_confidence, embedding, hash 
 		FROM tables 
 		WHERE vec_distance_cosine(embedding, ?) <= 0.25
 		ORDER BY vec_distance_cosine(embedding, ?) 

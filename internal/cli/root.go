@@ -15,8 +15,7 @@ func NewRootCommand() *cobra.Command {
 		newEnrichCommand(),
 		newAskCommand(),
 		newListCommand(),
-		newShowCommand(),
-		newEditCommand(),
+		newSearchCommand(),
 		newExportCommand(),
 		newImportCommand(),
 	)

@@ -35,6 +35,7 @@ type ColumnData struct {
 // TableSchema represents the flat schema of a table from the DB.
 type TableSchema struct {
 	TableName        string
+	Label            string
 	Columns          []ColumnData
 	ForeignKeys      []ForeignKey
 	Intent           string
