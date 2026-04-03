@@ -22,6 +22,8 @@ type Store interface {
 	GetTableByName(tName string) (*TableSchema, error)
 	GetTablesByFilter(missingIntent, autoIntent, manualIntent bool, search string) ([]TableSchema, error)
 	FindRelevantTables(query string, topK int, embedder llm.Client, model string) ([]TableSchema, error)
+	FindRelevantTablesWithThreshold(query string, topK int, threshold float32, embedder llm.Client, model string) ([]TableSchema, error)
+	SearchTablesByKeyword(keyword string) ([]TableSchema, error)
 	UpdateIntent(tableName, intent, source string, confidence float64) error
 	SaveEmbedding(tableName string, vector []float32) error
 }
@@ -550,6 +552,80 @@ func (s *SQLiteStore) FindRelevantTables(query string, topK int, embedder llm.Cl
 		res = append(res, scored[i].Table)
 	}
 	return res, nil
+}
+
+// FindRelevantTablesWithThreshold is like FindRelevantTables but accepts an explicit
+// cosine similarity threshold instead of the default 0.75.
+func (s *SQLiteStore) FindRelevantTablesWithThreshold(query string, topK int, threshold float32, embedder llm.Client, model string) ([]TableSchema, error) {
+	s.Log.Info("generating embedding for semantic search (custom threshold)", "threshold", threshold)
+	queryEmb, err := embedder.Embed(model, query)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate embedding: %w", err)
+	}
+
+	// Attempt sqlite-vec first with distance <= 1-threshold.
+	distThreshold := 1.0 - float64(threshold)
+	queryEmbeddingBytes, err := encodeEmbedding(queryEmb)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encode query embedding: %w", err)
+	}
+
+	sqlQuery := `
+		SELECT id, name, label, intent, intent_source, intent_confidence, embedding, hash
+		FROM tables
+		WHERE vec_distance_cosine(embedding, ?) <= ?
+		ORDER BY vec_distance_cosine(embedding, ?)
+		LIMIT ?
+	`
+	tables, err := s.getTablesInternal(sqlQuery, queryEmbeddingBytes, distThreshold, queryEmbeddingBytes, topK)
+	if err == nil {
+		return tables, nil
+	}
+
+	s.Log.Debug("sqlite-vec unavailable for threshold search, using in-memory fallback", "err", err)
+
+	allTables, err := s.GetTables()
+	if err != nil {
+		return nil, err
+	}
+
+	type scoredTable struct {
+		Table TableSchema
+		Score float32
+	}
+	var scored []scoredTable
+
+	for _, t := range allTables {
+		if len(t.Embedding) > 0 {
+			score := cosineSimilarity(queryEmb, t.Embedding)
+			if score >= threshold {
+				scored = append(scored, scoredTable{Table: t, Score: score})
+			}
+		}
+	}
+
+	sort.Slice(scored, func(i, j int) bool {
+		return scored[i].Score > scored[j].Score
+	})
+
+	var res []TableSchema
+	for i := 0; i < topK && i < len(scored); i++ {
+		res = append(res, scored[i].Table)
+	}
+	return res, nil
+}
+
+// SearchTablesByKeyword finds tables whose name, label, or intent contain the keyword.
+func (s *SQLiteStore) SearchTablesByKeyword(keyword string) ([]TableSchema, error) {
+	if strings.TrimSpace(keyword) == "" {
+		return nil, nil
+	}
+	pattern := "%" + keyword + "%"
+	query := `SELECT id, name, label, intent, intent_source, intent_confidence, embedding, hash
+		FROM tables
+		WHERE name LIKE ? OR label LIKE ? OR intent LIKE ?
+		ORDER BY name`
+	return s.getTablesInternal(query, pattern, pattern, pattern)
 }
 
 func cosineSimilarity(a, b []float32) float32 {

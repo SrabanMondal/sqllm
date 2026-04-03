@@ -15,8 +15,33 @@ import (
 
 // Client describes the minimal model operations used by scan and ask flows.
 type Client interface {
-	Generate(model string, prompt string) (string, error)
+	Generate(model string, prompt string, tools ...ToolDefinition) (*LLMResponse, error)
 	Embed(model string, input string) ([]float32, error)
+}
+
+// LLMResponse is the normalized response shape consumed by ask orchestration.
+type LLMResponse struct {
+	Content   string
+	ToolCalls []ToolCall
+}
+
+// ToolCall represents one function invocation requested by the model.
+type ToolCall struct {
+	Name      string
+	Arguments map[string]any
+}
+
+// ToolDefinition describes one Ollama function tool.
+type ToolDefinition struct {
+	Type     string                 `json:"type"`
+	Function ToolFunctionDefinition `json:"function"`
+}
+
+// ToolFunctionDefinition contains metadata for a callable tool.
+type ToolFunctionDefinition struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	Parameters  map[string]any `json:"parameters,omitempty"`
 }
 
 // OllamaClient implements Client using the Ollama HTTP API.
@@ -40,6 +65,31 @@ type generateResponse struct {
 	Error    string `json:"error,omitempty"`
 }
 
+type chatRequest struct {
+	Model    string           `json:"model"`
+	Messages []chatMessage    `json:"messages"`
+	Stream   bool             `json:"stream"`
+	Tools    []ToolDefinition `json:"tools,omitempty"`
+}
+
+type chatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type chatResponse struct {
+	Message struct {
+		Content   string `json:"content"`
+		ToolCalls []struct {
+			Function struct {
+				Name      string          `json:"name"`
+				Arguments json.RawMessage `json:"arguments"`
+			} `json:"function"`
+		} `json:"tool_calls"`
+	} `json:"message"`
+	Error string `json:"error,omitempty"`
+}
+
 type embedRequest struct {
 	Model string `json:"model"`
 	Input string `json:"input"`
@@ -51,13 +101,123 @@ type embedResponse struct {
 }
 
 // Generate executes a non-streaming text generation request against the Ollama /api/generate endpoint.
-func (c *OllamaClient) Generate(model string, prompt string) (string, error) {
-	response, err := c.generateRaw(model, prompt, nil)
-	if err != nil {
-		return "", err
+func (c *OllamaClient) Generate(model string, prompt string, tools ...ToolDefinition) (*LLMResponse, error) {
+	if strings.TrimSpace(c.BaseURL) == "" {
+		return nil, errors.New("LLM API request failed: BaseURL is missing or invalid")
 	}
 
-	return response, nil
+	reqBody := chatRequest{
+		Model:  model,
+		Stream: false,
+		Messages: []chatMessage{
+			{Role: "system", Content: c.SystemPrompt},
+			{Role: "user", Content: prompt},
+		},
+		Tools: tools,
+	}
+
+	c.Log.Info(
+		"sending LLM chat request",
+		"model",
+		model,
+		"tools_count",
+		len(tools),
+		"system_prompt",
+		c.SystemPrompt,
+	)
+
+	b, err := json.Marshal(reqBody)
+	if err != nil {
+		return nil, fmt.Errorf("LLM API request failed: %w", err)
+	}
+
+	url := fmt.Sprintf("%s/api/chat", strings.TrimRight(c.BaseURL, "/"))
+	req, err := http.NewRequest("POST", url, bytes.NewReader(b))
+	if err != nil {
+		return nil, fmt.Errorf("LLM API request failed: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		c.Log.Error("LLM API request failed (network error)", "error", err)
+		return nil, fmt.Errorf("LLM API request failed: network error: %w", err)
+	}
+	defer resp.Body.Close()
+
+	bodyText, err := io.ReadAll(resp.Body)
+	if err != nil {
+		c.Log.Error("LLM API request failed (read body)", "error", err)
+		return nil, fmt.Errorf("LLM API request failed: %w", err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		c.Log.Error("LLM API request failed (non-200)", "status", resp.StatusCode, "body", string(bodyText))
+		return nil, fmt.Errorf("LLM API request failed: HTTP %d", resp.StatusCode)
+	}
+
+	var parsed chatResponse
+	if err := json.Unmarshal(bodyText, &parsed); err != nil {
+		c.Log.Error("LLM API request failed (json parse)", "error", err, "body", string(bodyText))
+		return nil, fmt.Errorf("LLM API request failed: invalid JSON response: %w", err)
+	}
+
+	if parsed.Error != "" {
+		c.Log.Error("LLM API request failed (API error)", "error", parsed.Error)
+		return nil, fmt.Errorf("LLM API request failed: %s", parsed.Error)
+	}
+
+	result := &LLMResponse{
+		Content:   parsed.Message.Content,
+		ToolCalls: make([]ToolCall, 0, len(parsed.Message.ToolCalls)),
+	}
+
+	for _, toolCall := range parsed.Message.ToolCalls {
+		args, err := decodeToolArguments(toolCall.Function.Arguments)
+		if err != nil {
+			return nil, fmt.Errorf("invalid tool arguments for %q: %w", toolCall.Function.Name, err)
+		}
+
+		result.ToolCalls = append(result.ToolCalls, ToolCall{
+			Name:      toolCall.Function.Name,
+			Arguments: args,
+		})
+	}
+
+	c.Log.Info(
+		"received LLM chat response",
+		"content_length",
+		len(strings.TrimSpace(result.Content)),
+		"tool_calls",
+		len(result.ToolCalls),
+	)
+
+	return result, nil
+}
+
+func decodeToolArguments(raw json.RawMessage) (map[string]any, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return map[string]any{}, nil
+	}
+
+	var args map[string]any
+	if err := json.Unmarshal(raw, &args); err == nil {
+		return args, nil
+	}
+
+	var argsText string
+	if err := json.Unmarshal(raw, &argsText); err == nil {
+		trimmed := strings.TrimSpace(argsText)
+		if trimmed == "" {
+			return map[string]any{}, nil
+		}
+		if err := json.Unmarshal([]byte(trimmed), &args); err == nil {
+			return args, nil
+		}
+		return nil, fmt.Errorf("tool arguments string is not valid JSON object")
+	}
+
+	return nil, fmt.Errorf("unsupported tool arguments format")
 }
 
 // GenerateIntent requests a strict JSON payload with intent text and confidence score.

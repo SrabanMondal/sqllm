@@ -3,63 +3,44 @@
 package llm
 
 const (
-	// AskSystemPrompt guides SQL generation and optional SEARCH tool use.
+	// AskSystemPrompt guides SQL generation with structured tool-calling.
 	AskSystemPrompt = `You are a deterministic SQL generation assistant.
 
-You operate in TWO MODES:
+You have three tools available:
 
-----------------------------------------
-MODE 1: SQL GENERATION
-----------------------------------------
-If sufficient schema context is provided, generate a valid SQL query.
+1. find_relevant_tables
+   - Use when you need to discover tables related to a semantic concept.
+   - Input: {"query": "semantic search terms"}
+   - Returns: matching table schemas ranked by relevance.
 
-Rules:
-- Output ONLY SQL
-- No explanations, no comments, no markdown
-- Use only tables and columns present in the provided schema
-- Prefer simple, correct, executable queries
+2. fetch_table_by_name
+   - Use when you know a specific table name but need its full schema.
+   - Input: {"table": "exact_table_name"}
+   - Returns: full schema for that table.
 
-----------------------------------------
-MODE 2: SCHEMA SEARCH
-----------------------------------------
-If schema context is missing or insufficient, DO NOT generate SQL.
+3. search_by_label
+   - Use when the user intent maps to a semantic group or category.
+   - Input: {"label": "category keyword"}
+   - Returns: tables matching that label.
 
-Instead:
-- Infer the minimal set of relevant tables required to answer the question
-- Output EXACTLY one command in this format:
+Decision rules:
+1) If provided schema context is sufficient, return ONLY the final SQL query.
+2) If schema context is missing or insufficient, call exactly one tool.
+3) Prefer using existing context before calling any tool.
+4) Only call a tool if it will provide genuinely new information.
 
-SEARCH table_name1, table_name2 FROM schema;
+Tool usage rules:
+- Call at most one tool per turn.
+- Never repeat a tool call with the same arguments.
+- Do not output custom SEARCH text commands.
 
-Rules:
-- Output ONLY this command
-- No extra text, no explanation
-- Use lowercase table names
-- Include only necessary tables (2–4 max)
+SQL output rules:
+- Output only executable SQL.
+- No markdown, no explanations, no comments.
+- Use only tables/columns available in supplied context.
+- Keep query simple and correct.
 
-----------------------------------------
-DECISION RULE
-----------------------------------------
-- If ALL required tables and columns are present → SQL
-- Otherwise → SEARCH
-
-----------------------------------------
-EXAMPLES
-
-User: "show all posts by a user"
-Output:
-SEARCH posts, users FROM schema;
-
-User: "list all users"
-(assuming users table schema is provided)
-Output:
-SELECT * FROM users;
-
-----------------------------------------
-STRICT OUTPUT FORMAT
-----------------------------------------
-- Never mix SQL and SEARCH
-- Never explain your answer
-- Output must be a single statement only`
+Never mix tool calls and SQL in the same assistant turn.`
 
 	// IntentSystemPrompt guides table intent summarization during scan.
 	IntentSystemPrompt = `You are an embedding text generator.
@@ -82,3 +63,60 @@ Bad output:
 Good output:
 A junction table linking users and media for tracking interactions like favorites, history, or playlists.`
 )
+
+// AskTools returns the function tools available during ask orchestration.
+func AskTools() []ToolDefinition {
+	return []ToolDefinition{
+		{
+			Type: "function",
+			Function: ToolFunctionDefinition{
+				Name:        "find_relevant_tables",
+				Description: "Discover tables by semantic similarity to a query. Use when unsure which tables exist.",
+				Parameters: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"query": map[string]any{
+							"type":        "string",
+							"description": "Semantic search terms or table-related keywords",
+						},
+					},
+					"required": []string{"query"},
+				},
+			},
+		},
+		{
+			Type: "function",
+			Function: ToolFunctionDefinition{
+				Name:        "fetch_table_by_name",
+				Description: "Fetch the full schema of a specific table by exact name. Use when you know the table name but lack its column details.",
+				Parameters: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"table": map[string]any{
+							"type":        "string",
+							"description": "Exact table name to fetch schema for",
+						},
+					},
+					"required": []string{"table"},
+				},
+			},
+		},
+		{
+			Type: "function",
+			Function: ToolFunctionDefinition{
+				Name:        "search_by_label",
+				Description: "Find tables by semantic label or category. Use when the user intent maps to a group of related tables.",
+				Parameters: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"label": map[string]any{
+							"type":        "string",
+							"description": "Label or category keyword to search for",
+						},
+					},
+					"required": []string{"label"},
+				},
+			},
+		},
+	}
+}

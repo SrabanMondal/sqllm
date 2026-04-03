@@ -1,94 +1,234 @@
-# sqllm Implementation Spec
+# sqllm
 
-This document details the exact control flow, data movement, and fallback routines for the `sqllm` CLI.
+`sqllm` is a local, schema-aware Text-to-SQL CLI.
 
-## 1. Storage & Configuration
+It scans your database schema, stores structured metadata in a local SQLite cache, enriches it with semantic intents using Ollama, and generates SQL from natural language prompts.
 
-### Application Configuration
-Loaded from `~/.sqllm/config.yaml`. Defines:
-* `database_url`: Connection string to target DB (Postgres/SQLite).
-* `ollama_base_url`: HTTP endpoint for the local LLM.
-* `models`: Strings mapped to `intent`, `sql`, and `embedding`.
+## Project Overview
 
-### Internal Schema Store
-Operations read/write to an internal SQLite database at `~/.sqllm/schema.db`. 
-* **`tables`**: `id`, `name`, `intent`, `intent_source` (manual/auto), `intent_confidence`, `embedding` (BLOB of JSON float array).
-* **`columns`**: parent `table_id`, schema attributes (`type`, `not_null`, `is_foreign_key`, `ref_table`, `semantic_hint`).
-* **`relationships`**: Maps `from_table` to `to_table` tracking explicitly defined foreign keys.
+Writing SQL from plain English is easy when the model knows your schema. `sqllm` solves this by building a local schema index (`~/.sqllm/schema.db`) and retrieving relevant tables at query time.
 
-## 2. Command Control Flow
+The current implementation focuses on:
 
-### `sqllm scan`
-1. Connects to the target database configured in `database_url` via `database/sql`.
-2. Selects all base tables, iteratively fetches column definitions and explicit foreign-key constraints.
-3. Opens `~/.sqllm/schema.db`.
-4. Executes `DELETE FROM tables`, `DELETE FROM columns`, `DELETE FROM relationships`.
-5. Inserts the newly extracted schema structures sequentially. LLM attributes (`intent`, `embedding`) map to `NULL`.
+- local-first execution
+- deterministic command-line workflows
+- incremental schema scanning
+- interactive schema metadata editing
+- tool-calling retrieval flow for SQL generation
 
-### `sqllm enrich`
-1. Executes `SELECT * FROM tables` and loads columns/relationships from `schema.db`.
-2. Constructs an in-memory directed graph object.
-3. Inserts nodes (tables) and directional edges (foreign keys).
-4. Executes `TopologicalSort()` to yield an ordered array of tables prioritizing independent tables first (handles cycles by dropping back-edges).
-5. Begins sequential processing loop for each table:
-   * **Intent Generation**:
-     * If `intent_source == "manual"`, bypasses generation.
-     * Else, concatenates `Table Name`, `Columns (Name, Type, PK, FK refs)`, and parent table intents into a string.
-     * Executes `POST /api/generate` to Ollama (`stream=false`, `system=IntentSystemPrompt`, `model=cfg.Models.Intent`).
-     * Executes `UPDATE tables SET intent=?, intent_source='auto', intent_confidence=0.6`.
-   * **Embedding Generation**:
-     * Passes the final `intent` string to `POST /api/embeddings` (`model=cfg.Models.Embedding`).
-     * Receives `[]float32` vector response.
-     * Executes `json.Marshal(vector)` into a byte array and runs `UPDATE tables SET embedding=?`.
+## Features
 
-### Interactive Inspection Commands
-**`sqllm list [--missing|--auto|--manual|--search <query>]`**:
-1. Connects to `schema.db` and executes `SELECT` natively filtered by boolean flags matching `intent_source`.
-2. Invokes `promptui.Select` to render an interactive runtime terminal scroll-list bound to the returned struct array.
+- Incremental schema scan for Postgres and SQLite (new/updated/deleted table detection)
+- Local schema cache in SQLite (`tables`, `columns`, `relationships`)
+- Per-table schema hashing for change detection
+- Intent enrichment with JSON-validated confidence (`GenerateIntent`)
+- Binary embedding storage (BLOB, little-endian `[]float32`)
+- Interactive table browsing with promptui
+- Interactive metadata editor for:
+  - table label
+  - column semantic hints
+  - table intent
+- Automatic embedding regeneration when intent changes via metadata editor
+- Tool-calling ask flow via Ollama `/api/chat` with `find_relevant_tables`
+- Vector search with SQL path + in-memory cosine fallback
 
-**`sqllm show <tableName>`**:
-1. Queries `schema.db` executing `GetTableByName(tableName)`.
-2. Emits strictly formatted `stdout` merging the loaded DB `intent` string, `intent_confidence`, `intent_source`, and explicitly unmarshalled `ColumnData` constraints and relationships.
+## Installation
 
-**`sqllm edit <tableName>`**:
-1. Queries `schema.db` executing `GetTableByName(tableName)`.
-2. Blocks terminal UI allocating `go-editor`, invoking the user's host environment `$EDITOR` (e.g. `vim`, `nano`) pointed at a dynamic `os.TempDir/sqllm-*.txt` cache pre-filled with the current `intent`.
-3. Monitors execution sequence actively halting execution pipeline until editor thread termination.
-4. Reads mutated text contents natively.
-5. Executes `UPDATE tables SET intent=?, intent_source='manual', intent_confidence=1.0 WHERE name=?`.
-6. Enforces that the manual user intentionally runs `sqllm enrich` again independently to recompute the dense arrays bridging mathematical geometries against explicitly typed logic overrides.
+## Prerequisites
 
-### `sqllm ask "<query>"`
-1. Instantiates `OllamaClient` targeting `cfg.Models.SQL` with `system=AskSystemPrompt`.
-2. Initializes an empty `retrievedTables` map.
-3. Begins Reasoning Loop (max `i < 3`):
-   * Constructs string: `<query>` + Iterates through `retrievedTables` appending `"-- Table <name>: <intent>\n"`.
-   * Executes `POST /api/generate` with the consolidated prompt.
-   * Strings.TrimSpace response.
-   * **IF** response prefix matches `"SEARCH "`:
-     * Extracts table names located before `" FROM SCHEMA"`.
-     * Passes the extracted string to `FindRelevantTables()`.
-     * Maps the returned `TableSchema` structs into `retrievedTables`.
-     * Executes `continue` (loop + 1).
-   * **ELSE**:
-     * Assumes response is SQL syntax.
-     * Prints string to `stdout`.
-     * `return nil` (exit program).
-4. If loop exits `i == 3`, throws explicit max-iteration error.
+- Go (as defined by `go.mod`)
+- Ollama running locally
+- Models pulled in Ollama (for example intent/sql/embedding models used in your config)
 
-## 3. Vector Similarity Fallback (`FindRelevantTables`)
-When `ask` triggers a search:
-1. Passes the raw extracted `"SEARCH"` string to `POST /api/embeddings` to generate `queryEmb ([]float32)`.
-2. Attempts native Database execution:
-   * `SELECT ... ORDER BY vec_distance_cosine(embedding, ?) LIMIT 2`. 
-3. **Fallback Logic**:
-   * If the SQLite execution errors (typically indicating `sqlite-vec` CGo libraries are not dynamically loaded in the binary compilation), it catches the error.
-   * Loads `SELECT * FROM tables` natively into Go memory.
-   * Iterates sequentially over every table comparing `cosineSimilarity(queryEmb, table.Embedding)` using explicit `math.Sqrt` dot evaluations.
-   * Pushes float scores to a Go slice, executes `sort.Slice` descending, and returns top `K=2` structures natively back to the Ask loop.
+## Build
 
-## 4. Specific Implementation Limitations
-* **Iteration Boundary Hard Cap**: The `ask` loop enforces a rigid 3 evaluation limit. If query construction requires retrieving more than 3 distinct semantic pivot structures, the query aborts unconditionally.
-* **Accumulational Context Bloat**: The loop appends newly retrieved schemas into the active context builder sequentially. Retrieved context is never pruned nor evicted, explicitly forcing proportional text ballooning upon each consecutive iteration. 
-* **VSS Parsing Constraints**: `FindRelevantTables` explicitly relies on `json.Marshal` logic mapped directly into DB `BLOB` columns for standard SQLite compatibility, rather than native multi-dimensional bytes formats. This forces massive Go unmarshalling penalties dynamically degrading execution times natively on the in-memory fallback routines when table iterations expand severely.
-* **Output Validation Passthrough**: The LLM `Generate()` response string is routed explicitly to `stdout` with absolutely zero AST syntax parser validation execution or EXPLAIN constraint-checking bounding against the target external database.
+```bash
+go mod tidy
+go build -o sqllm ./cmd/sqllm
+```
+
+On Windows:
+
+```powershell
+go mod tidy
+go build -o sqllm.exe ./cmd/sqllm
+```
+
+You can also run directly:
+
+```bash
+go run ./cmd/sqllm
+```
+
+## Usage
+
+### 1. Configure
+
+```bash
+sqllm config set \
+  --db-url "postgres://user:pass@localhost:5432/mydb?sslmode=disable" \
+  --ollama-url "http://localhost:11434" \
+  --intent-model "llama3.1" \
+  --sql-model "qwen3:0.5b" \
+  --embedding-model "nomic-embed-text"
+```
+
+Inspect saved config:
+
+```bash
+sqllm config show
+```
+
+### 2. Scan schema
+
+```bash
+sqllm scan
+```
+
+### 3. Enrich missing intents
+
+```bash
+sqllm enrich
+```
+
+### 4. Explore and edit metadata
+
+```bash
+sqllm list
+sqllm list --missing
+sqllm list --auto
+sqllm list --manual
+sqllm search user
+```
+
+Inside the interactive flow, select a table and choose `Edit metadata`.
+
+### 5. Ask for SQL
+
+```bash
+sqllm ask "top 10 customers by total orders this month"
+```
+
+## CLI Commands
+
+- `sqllm config set`:
+  - writes `~/.sqllm/config.yaml`
+  - supports db URL, Ollama URL, and model names
+- `sqllm config show`:
+  - prints the current saved config
+- `sqllm scan`:
+  - extracts source DB schema
+  - computes schema hash per table
+  - updates only changed/new tables in local store
+  - removes deleted tables from local store
+- `sqllm enrich`:
+  - processes tables that have empty intent only
+  - asks LLM for `intent` + `conf_score` (JSON format)
+  - stores intent and confidence
+- `sqllm list`:
+  - interactive browser with optional `--missing`, `--auto`, `--manual`
+  - supports metadata editing through editor template
+- `sqllm search <prefix>`:
+  - interactive browser for prefix-based table search
+- `sqllm ask "..."`:
+  - asks SQL model via tool-calling flow
+  - model can call `find_relevant_tables`
+  - relevant schema context is retrieved and injected
+  - returns final SQL output
+- `sqllm export` / `sqllm import`:
+  - currently stubs for future work
+
+## Architecture (High-Level)
+
+1. CLI layer (`internal/cli`)
+
+- Cobra commands and user interaction
+- Promptui selection and editor-based metadata updates
+
+2. Service layer (`internal/service`)
+
+- `TableService` abstraction for interactive workflows
+- Keeps CLI decoupled from direct SQLite store operations
+
+3. Data layer (`internal/db`)
+
+- Source schema extraction (`DBExtractor`) for Postgres/SQLite
+- Local store (`SQLiteStore`) for tables/columns/relationships
+- Incremental scan logic and table hashing
+- Embedding persistence + semantic retrieval
+
+4. LLM layer (`internal/llm`)
+
+- Ollama integration for chat, generation, and embeddings
+- Tool-calling support for ask flow
+- JSON schema formatting for intent generation
+
+5. Config + logging
+
+- `internal/config`: YAML config load/save
+- `pkg/logger`: structured terminal logging
+
+## How Ask Works
+
+`sqllm ask` runs a bounded loop (up to 3 iterations):
+
+1. Send user query + currently retrieved schema context to Ollama chat API
+2. If model returns tool calls:
+   - validate `find_relevant_tables` arguments
+   - retrieve relevant tables from local store
+   - add context and iterate again
+3. If model returns content without tool calls:
+   - treat content as final SQL and print
+
+Table retrieval uses vector similarity with fallback:
+
+- primary: SQL `vec_distance_cosine(...)`
+- fallback: in-memory cosine similarity over decoded embedding vectors
+
+## Example Workflows
+
+## Bootstrap from scratch
+
+```bash
+sqllm config set --db-url "sqlite:///path/to/app.db"
+sqllm scan
+sqllm enrich
+sqllm ask "show all active users created in the last 30 days"
+```
+
+## Improve metadata quality manually
+
+```bash
+sqllm list --missing
+```
+
+- Select a table
+- Choose `Edit metadata`
+- Update label, hints, and intent
+- Save and exit editor
+
+## Tech Stack
+
+- Language: Go
+- CLI: Cobra
+- Interactive terminal UI: promptui
+- Target DB drivers: `lib/pq` (Postgres), `go-sqlite3` (SQLite)
+- Internal cache: SQLite (`~/.sqllm/schema.db`)
+- LLM runtime: Ollama HTTP API (`/api/chat`, `/api/generate`, `/api/embed`)
+- Config format: YAML (`gopkg.in/yaml.v3`)
+- Logging: `log/slog` + `tint`
+
+## Notes and Current Limitations
+
+- Ask loop is capped at 3 iterations.
+- Retrieved context is additive inside the loop; there is no context pruning.
+- Final SQL is printed directly without SQL parser/validator execution.
+- `export` and `import` commands are placeholders.
+
+## Future Improvements
+
+- SQL validation and safe execution preview (`EXPLAIN` / dry-run)
+- Context pruning and retrieval ranking improvements
+- Better multi-tool orchestration for ask flow
+- Implement export/import for schema metadata portability
+- Add command-level integration tests for full CLI journeys
