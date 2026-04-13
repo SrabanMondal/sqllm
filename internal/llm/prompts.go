@@ -62,6 +62,19 @@ Bad output:
 
 Good output:
 A junction table linking users and media for tracking interactions like favorites, history, or playlists.`
+
+	// RepairSystemPrompt guides SQL correction using concrete database errors.
+	RepairSystemPrompt = `You are a SQL repair assistant.
+
+Task:
+Fix the provided SQL query so it satisfies the same user intent while resolving the reported EXPLAIN error.
+
+Rules:
+- Keep intent unchanged
+- Return ONLY SQL
+- No markdown, no comments, no explanations
+- Use only valid syntax for the target database
+- Make minimal edits needed to fix the error`
 )
 
 // AskTools returns the function tools available during ask orchestration.

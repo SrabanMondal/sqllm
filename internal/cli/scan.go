@@ -3,12 +3,11 @@ package cli
 import (
 	"database/sql"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/SrabanMondal/text2sql/internal/config"
 	"github.com/SrabanMondal/text2sql/internal/db"
+	runtimecfg "github.com/SrabanMondal/text2sql/internal/runtime"
 	"github.com/SrabanMondal/text2sql/pkg/logger"
 	"github.com/spf13/cobra"
 
@@ -21,36 +20,31 @@ func newScanCommand() *cobra.Command {
 		Use:   "scan",
 		Short: "Extract schema and build local graph index",
 		RunE: func(_ *cobra.Command, _ []string) error {
-			cfg, err := config.Load()
+			profile, err := config.LoadActiveProfile()
 			if err != nil {
 				return err
+			}
+
+			rt, err := runtimecfg.ResolveRuntime(profile)
+			if err != nil {
+				return fmt.Errorf("failed to resolve runtime from active profile: %w", err)
 			}
 
 			log := logger.New(true)
 			log.Info("starting scan pipeline")
 
 			driver := "sqlite3"
-			if strings.HasPrefix(cfg.DatabaseURL, "postgres://") || strings.HasPrefix(cfg.DatabaseURL, "postgresql://") {
+			if strings.HasPrefix(rt.DatabaseURL, "postgres://") || strings.HasPrefix(rt.DatabaseURL, "postgresql://") {
 				driver = "postgres"
 			}
 
-			targetDB, err := sql.Open(driver, cfg.DatabaseURL)
+			targetDB, err := sql.Open(driver, rt.DatabaseURL)
 			if err != nil {
 				return fmt.Errorf("failed to open database: %w", err)
 			}
 			defer targetDB.Close()
 
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return fmt.Errorf("failed to get user home dir: %w", err)
-			}
-			err = os.MkdirAll(filepath.Join(home, ".sqllm"), 0755)
-			if err != nil {
-				return fmt.Errorf("failed to create config directory: %w", err)
-			}
-			storePath := filepath.Join(home, ".sqllm", "schema.db")
-
-			storeDB, err := sql.Open("sqlite3", storePath)
+			storeDB, err := sql.Open("sqlite3", rt.MetadataPath)
 			if err != nil {
 				return fmt.Errorf("failed to open schema store: %w", err)
 			}

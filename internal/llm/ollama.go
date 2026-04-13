@@ -1,5 +1,3 @@
-// Package llm wraps communication with local Ollama-compatible models.
-// This file exists in internal/llm to define model client contracts independent of CLI orchestration.
 package llm
 
 import (
@@ -13,46 +11,16 @@ import (
 	"strings"
 )
 
-// Client describes the minimal model operations used by scan and ask flows.
-type Client interface {
-	Generate(model string, prompt string, tools ...ToolDefinition) (*LLMResponse, error)
-	Embed(model string, input string) ([]float32, error)
-}
-
-// LLMResponse is the normalized response shape consumed by ask orchestration.
-type LLMResponse struct {
-	Content   string
-	ToolCalls []ToolCall
-}
-
-// ToolCall represents one function invocation requested by the model.
-type ToolCall struct {
-	Name      string
-	Arguments map[string]any
-}
-
-// ToolDefinition describes one Ollama function tool.
-type ToolDefinition struct {
-	Type     string                 `json:"type"`
-	Function ToolFunctionDefinition `json:"function"`
-}
-
-// ToolFunctionDefinition contains metadata for a callable tool.
-type ToolFunctionDefinition struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description,omitempty"`
-	Parameters  map[string]any `json:"parameters,omitempty"`
-}
-
 // OllamaClient implements Client using the Ollama HTTP API.
 type OllamaClient struct {
 	BaseURL      string
+	Model        string
 	SystemPrompt string
 	HTTPClient   *http.Client
 	Log          *slog.Logger
 }
 
-type generateRequest struct {
+type ollamaGenerateRequest struct {
 	Model  string `json:"model"`
 	Prompt string `json:"prompt"`
 	System string `json:"system,omitempty"`
@@ -60,24 +28,19 @@ type generateRequest struct {
 	Format any    `json:"format,omitempty"`
 }
 
-type generateResponse struct {
+type ollamaGenerateResponse struct {
 	Response string `json:"response"`
 	Error    string `json:"error,omitempty"`
 }
 
-type chatRequest struct {
+type ollamaChatRequest struct {
 	Model    string           `json:"model"`
 	Messages []chatMessage    `json:"messages"`
 	Stream   bool             `json:"stream"`
 	Tools    []ToolDefinition `json:"tools,omitempty"`
 }
 
-type chatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
-}
-
-type chatResponse struct {
+type ollamaChatResponse struct {
 	Message struct {
 		Content   string `json:"content"`
 		ToolCalls []struct {
@@ -90,24 +53,28 @@ type chatResponse struct {
 	Error string `json:"error,omitempty"`
 }
 
-type embedRequest struct {
-	Model string `json:"model"`
-	Input string `json:"input"`
-}
-
-type embedResponse struct {
+type ollamaEmbedResponse struct {
 	Embeddings [][]float32 `json:"embeddings"`
 	Error      string      `json:"error,omitempty"`
 }
 
-// Generate executes a non-streaming text generation request against the Ollama /api/generate endpoint.
+// Generate executes a non-streaming chat request against Ollama /api/chat.
 func (c *OllamaClient) Generate(model string, prompt string, tools ...ToolDefinition) (*LLMResponse, error) {
 	if strings.TrimSpace(c.BaseURL) == "" {
 		return nil, errors.New("LLM API request failed: BaseURL is missing or invalid")
 	}
 
-	reqBody := chatRequest{
-		Model:  model,
+	resolvedModel := strings.TrimSpace(model)
+	if resolvedModel == "" {
+		resolvedModel = strings.TrimSpace(c.Model)
+	}
+	if resolvedModel == "" {
+		return nil, errors.New("LLM API request failed: model is missing or invalid")
+	}
+
+	log := resolveLogger(c.Log)
+	reqBody := ollamaChatRequest{
+		Model:  resolvedModel,
 		Stream: false,
 		Messages: []chatMessage{
 			{Role: "system", Content: c.SystemPrompt},
@@ -116,10 +83,10 @@ func (c *OllamaClient) Generate(model string, prompt string, tools ...ToolDefini
 		Tools: tools,
 	}
 
-	c.Log.Info(
+	log.Info(
 		"sending LLM chat request",
 		"model",
-		model,
+		resolvedModel,
 		"tools_count",
 		len(tools),
 		"system_prompt",
@@ -138,32 +105,32 @@ func (c *OllamaClient) Generate(model string, prompt string, tools ...ToolDefini
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := c.HTTPClient.Do(req)
+	resp, err := resolveHTTPClient(c.HTTPClient).Do(req)
 	if err != nil {
-		c.Log.Error("LLM API request failed (network error)", "error", err)
+		log.Error("LLM API request failed (network error)", "error", err)
 		return nil, fmt.Errorf("LLM API request failed: network error: %w", err)
 	}
 	defer resp.Body.Close()
 
 	bodyText, err := io.ReadAll(resp.Body)
 	if err != nil {
-		c.Log.Error("LLM API request failed (read body)", "error", err)
+		log.Error("LLM API request failed (read body)", "error", err)
 		return nil, fmt.Errorf("LLM API request failed: %w", err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		c.Log.Error("LLM API request failed (non-200)", "status", resp.StatusCode, "body", string(bodyText))
+		log.Error("LLM API request failed (non-200)", "status", resp.StatusCode, "body", string(bodyText))
 		return nil, fmt.Errorf("LLM API request failed: HTTP %d", resp.StatusCode)
 	}
 
-	var parsed chatResponse
+	var parsed ollamaChatResponse
 	if err := json.Unmarshal(bodyText, &parsed); err != nil {
-		c.Log.Error("LLM API request failed (json parse)", "error", err, "body", string(bodyText))
+		log.Error("LLM API request failed (json parse)", "error", err, "body", string(bodyText))
 		return nil, fmt.Errorf("LLM API request failed: invalid JSON response: %w", err)
 	}
 
 	if parsed.Error != "" {
-		c.Log.Error("LLM API request failed (API error)", "error", parsed.Error)
+		log.Error("LLM API request failed (API error)", "error", parsed.Error)
 		return nil, fmt.Errorf("LLM API request failed: %s", parsed.Error)
 	}
 
@@ -184,7 +151,7 @@ func (c *OllamaClient) Generate(model string, prompt string, tools ...ToolDefini
 		})
 	}
 
-	c.Log.Info(
+	log.Info(
 		"received LLM chat response",
 		"content_length",
 		len(strings.TrimSpace(result.Content)),
@@ -195,29 +162,11 @@ func (c *OllamaClient) Generate(model string, prompt string, tools ...ToolDefini
 	return result, nil
 }
 
-func decodeToolArguments(raw json.RawMessage) (map[string]any, error) {
-	if len(raw) == 0 || string(raw) == "null" {
-		return map[string]any{}, nil
-	}
-
-	var args map[string]any
-	if err := json.Unmarshal(raw, &args); err == nil {
-		return args, nil
-	}
-
-	var argsText string
-	if err := json.Unmarshal(raw, &argsText); err == nil {
-		trimmed := strings.TrimSpace(argsText)
-		if trimmed == "" {
-			return map[string]any{}, nil
-		}
-		if err := json.Unmarshal([]byte(trimmed), &args); err == nil {
-			return args, nil
-		}
-		return nil, fmt.Errorf("tool arguments string is not valid JSON object")
-	}
-
-	return nil, fmt.Errorf("unsupported tool arguments format")
+// GenerateWithRetry wraps Generate with provider-aware transient retry and backoff.
+func (c *OllamaClient) GenerateWithRetry(model string, prompt string, tools ...ToolDefinition) (*LLMResponse, error) {
+	return generateWithRetry("ollama", c.Log, func() (*LLMResponse, error) {
+		return c.Generate(model, prompt, tools...)
+	})
 }
 
 // GenerateIntent requests a strict JSON payload with intent text and confidence score.
@@ -270,16 +219,25 @@ func (c *OllamaClient) generateRaw(model string, prompt string, format any) (str
 		return "", errors.New("LLM API request failed: BaseURL is missing or invalid")
 	}
 
-	reqBody := generateRequest{
-		Model:  model,
+	resolvedModel := strings.TrimSpace(model)
+	if resolvedModel == "" {
+		resolvedModel = strings.TrimSpace(c.Model)
+	}
+	if resolvedModel == "" {
+		return "", errors.New("LLM API request failed: model is missing or invalid")
+	}
+
+	log := resolveLogger(c.Log)
+	reqBody := ollamaGenerateRequest{
+		Model:  resolvedModel,
 		Prompt: prompt,
 		System: c.SystemPrompt,
 		Stream: false,
 		Format: format,
 	}
 
-	c.Log.Info("sending LLM generate request",
-		"model", model,
+	log.Info("sending LLM generate request",
+		"model", resolvedModel,
 		"prompt", prompt,
 		"system_prompt", c.SystemPrompt,
 	)
@@ -296,51 +254,52 @@ func (c *OllamaClient) generateRaw(model string, prompt string, format any) (str
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := c.HTTPClient.Do(req)
+	resp, err := resolveHTTPClient(c.HTTPClient).Do(req)
 	if err != nil {
-		c.Log.Error("LLM API request failed (network error)", "error", err)
+		log.Error("LLM API request failed (network error)", "error", err)
 		return "", fmt.Errorf("LLM API request failed: network error: %w", err)
 	}
 	defer resp.Body.Close()
 
 	bodyText, err := io.ReadAll(resp.Body)
 	if err != nil {
-		c.Log.Error("LLM API request failed (read body)", "error", err)
+		log.Error("LLM API request failed (read body)", "error", err)
 		return "", fmt.Errorf("LLM API request failed: %w", err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		c.Log.Error("LLM API request failed (non-200)", "status", resp.StatusCode, "body", string(bodyText))
+		log.Error("LLM API request failed (non-200)", "status", resp.StatusCode, "body", string(bodyText))
 		return "", fmt.Errorf("LLM API request failed: HTTP %d", resp.StatusCode)
 	}
 
-	var parsed generateResponse
+	var parsed ollamaGenerateResponse
 	if err := json.Unmarshal(bodyText, &parsed); err != nil {
-		c.Log.Error("LLM API request failed (json parse)", "error", err, "body", string(bodyText))
+		log.Error("LLM API request failed (json parse)", "error", err, "body", string(bodyText))
 		return "", fmt.Errorf("LLM API request failed: invalid JSON response: %w", err)
 	}
 
 	if parsed.Error != "" {
-		c.Log.Error("LLM API request failed (API error)", "error", parsed.Error)
+		log.Error("LLM API request failed (API error)", "error", parsed.Error)
 		return "", fmt.Errorf("LLM API request failed: %s", parsed.Error)
 	}
 
-	c.Log.Info("received LLM generate response", "response", parsed.Response)
+	log.Info("received LLM generate response", "response", parsed.Response)
 	return parsed.Response, nil
 }
 
-// Embed executes an embedding generation request against the Ollama /api/embeddings endpoint.
+// Embed executes an embedding generation request against the Ollama /api/embed endpoint.
 func (c *OllamaClient) Embed(model string, input string) ([]float32, error) {
 	if strings.TrimSpace(c.BaseURL) == "" {
 		return nil, errors.New("LLM API request failed: BaseURL is missing or invalid")
 	}
 
-	reqBody := embedRequest{
+	log := resolveLogger(c.Log)
+	reqBody := embeddingRequest{
 		Model: model,
 		Input: input,
 	}
 
-	c.Log.Info("sending LLM embed request", "model", model, "input", input)
+	log.Info("sending LLM embed request", "model", model, "input", input)
 
 	b, err := json.Marshal(reqBody)
 	if err != nil {
@@ -354,32 +313,32 @@ func (c *OllamaClient) Embed(model string, input string) ([]float32, error) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := c.HTTPClient.Do(req)
+	resp, err := resolveHTTPClient(c.HTTPClient).Do(req)
 	if err != nil {
-		c.Log.Error("LLM API request failed (network error)", "error", err)
+		log.Error("LLM API request failed (network error)", "error", err)
 		return nil, fmt.Errorf("LLM API request failed: network error: %w", err)
 	}
 	defer resp.Body.Close()
 
 	bodyText, err := io.ReadAll(resp.Body)
 	if err != nil {
-		c.Log.Error("LLM API request failed (read body)", "error", err)
+		log.Error("LLM API request failed (read body)", "error", err)
 		return nil, fmt.Errorf("LLM API request failed: %w", err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		c.Log.Error("LLM API request failed (non-200)", "status", resp.StatusCode, "body", string(bodyText))
+		log.Error("LLM API request failed (non-200)", "status", resp.StatusCode, "body", string(bodyText))
 		return nil, fmt.Errorf("LLM API request failed: HTTP %d", resp.StatusCode)
 	}
 
-	var parsed embedResponse
+	var parsed ollamaEmbedResponse
 	if err := json.Unmarshal(bodyText, &parsed); err != nil {
-		c.Log.Error("LLM API request failed (json parse)", "error", err, "body", string(bodyText))
+		log.Error("LLM API request failed (json parse)", "error", err, "body", string(bodyText))
 		return nil, fmt.Errorf("LLM API request failed: invalid JSON response: %w", err)
 	}
 
 	if parsed.Error != "" {
-		c.Log.Error("LLM API request failed (API error)", "error", parsed.Error)
+		log.Error("LLM API request failed (API error)", "error", parsed.Error)
 		return nil, fmt.Errorf("LLM API request failed: %s", parsed.Error)
 	}
 
@@ -388,10 +347,6 @@ func (c *OllamaClient) Embed(model string, input string) ([]float32, error) {
 	}
 
 	embedding := parsed.Embeddings[0]
-
-	c.Log.Info("received LLM embed response", "dimensions", len(embedding))
-	if len(embedding) == 0 {
-		return nil, fmt.Errorf("LLM API request failed: empty embedding returned")
-	}
+	log.Info("received LLM embed response", "dimensions", len(embedding))
 	return embedding, nil
 }

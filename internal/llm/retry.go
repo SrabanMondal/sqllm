@@ -1,0 +1,124 @@
+package llm
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/rand"
+	"net"
+	"strings"
+	"time"
+)
+
+const (
+	maxLLMGenerateRetries = 4
+	baseRetryDelay        = 500 * time.Millisecond
+	maxRetryDelay         = 4 * time.Second
+	retryJitterFraction   = 0.20
+)
+
+func generateWithRetry(
+	provider string,
+	log *slog.Logger,
+	run func() (*LLMResponse, error),
+) (*LLMResponse, error) {
+	var lastErr error
+	logger := resolveLogger(log)
+
+	for attempt := 0; attempt <= maxLLMGenerateRetries; attempt++ {
+		resp, err := run()
+		if err == nil {
+			return resp, nil
+		}
+		lastErr = err
+
+		if !isTransientLLMError(err) {
+			return nil, err
+		}
+
+		if attempt == maxLLMGenerateRetries {
+			break
+		}
+
+		delay := computeRetryDelay(attempt)
+		logger.Warn(
+			"transient LLM error; retrying",
+			"provider", provider,
+			"attempt", attempt+1,
+			"max_retries", maxLLMGenerateRetries,
+			"delay_ms", delay.Milliseconds(),
+			"error", err,
+		)
+		time.Sleep(delay)
+	}
+
+	return nil, fmt.Errorf("LLM request failed after %d retries: %w", maxLLMGenerateRetries, lastErr)
+}
+
+func computeRetryDelay(attempt int) time.Duration {
+	delay := baseRetryDelay << attempt
+	if delay > maxRetryDelay {
+		delay = maxRetryDelay
+	}
+
+	jitterRange := int64(float64(delay) * retryJitterFraction)
+	if jitterRange <= 0 {
+		return delay
+	}
+
+	jitter := rand.Int63n(2*jitterRange+1) - jitterRange
+	jittered := int64(delay) + jitter
+	if jittered < int64(100*time.Millisecond) {
+		jittered = int64(100 * time.Millisecond)
+	}
+	return time.Duration(jittered)
+}
+
+func isTransientLLMError(err error) bool {
+	if err == nil {
+		return false
+	}
+
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		if netErr.Timeout() {
+			return true
+		}
+	}
+
+	msg := strings.ToLower(err.Error())
+
+	if strings.Contains(msg, "http 429") {
+		return true
+	}
+
+	for code := 500; code <= 599; code++ {
+		if strings.Contains(msg, fmt.Sprintf("http %d", code)) {
+			return true
+		}
+	}
+
+	transientHints := []string{
+		"rate limit",
+		"too many requests",
+		"temporarily unavailable",
+		"service unavailable",
+		"bad gateway",
+		"gateway timeout",
+		"timeout",
+		"connection reset",
+		"connection refused",
+		"broken pipe",
+		"unexpected eof",
+		"eof",
+		"overloaded",
+		"try again",
+	}
+	for _, hint := range transientHints {
+		if strings.Contains(msg, hint) {
+			return true
+		}
+	}
+
+	return false
+}

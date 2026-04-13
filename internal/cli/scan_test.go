@@ -189,23 +189,35 @@ func newScanEnv(t *testing.T) *scanEnv {
 		_ = targetDB.Close()
 	})
 
-	cfg := &config.Config{
-		DatabaseURL:   targetDBPath,
-		OllamaBaseURL: "http://localhost:11434",
+	profile := &config.Profile{
+		Name:        "test",
+		DatabaseURL: targetDBPath,
+		Provider:    "ollama",
+		Ollama: config.OllamaProfile{
+			BaseURL: "http://localhost:11434",
+		},
 		Models: config.Models{
 			Intent:    "llama3.1",
 			SQL:       "qwen3:0.5b",
 			Embedding: "nomic-embed-text",
 		},
 	}
-	if err := config.Save(cfg); err != nil {
-		t.Fatalf("failed to save test config: %v", err)
+	if err := config.SaveProfile(profile); err != nil {
+		t.Fatalf("failed to save test profile: %v", err)
+	}
+	if err := config.SetActiveProfile(profile.Name); err != nil {
+		t.Fatalf("failed to set active test profile: %v", err)
+	}
+
+	storeDBPath, err := config.MetadataDBPath(profile.DatabaseURL)
+	if err != nil {
+		t.Fatalf("failed to resolve store db path: %v", err)
 	}
 
 	return &scanEnv{
 		homeDir:      homeDir,
 		targetDBPath: targetDBPath,
-		storeDBPath:  filepath.Join(homeDir, ".sqllm", "schema.db"),
+		storeDBPath:  storeDBPath,
 		targetDB:     targetDB,
 	}
 }

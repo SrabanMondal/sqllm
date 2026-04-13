@@ -5,14 +5,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/SrabanMondal/text2sql/internal/config"
 	"github.com/SrabanMondal/text2sql/internal/db"
 	"github.com/SrabanMondal/text2sql/internal/llm"
+	runtimecfg "github.com/SrabanMondal/text2sql/internal/runtime"
 
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -22,15 +21,20 @@ type sqliteTableService struct {
 	log       *slog.Logger
 }
 
-// NewSQLiteTableService creates a service bound to ~/.sqllm/schema.db.
+// NewSQLiteTableService creates a service bound to the configured per-db metadata DB.
 func NewSQLiteTableService(log *slog.Logger) (TableService, error) {
-	home, err := os.UserHomeDir()
+	profile, err := config.LoadActiveProfile()
 	if err != nil {
-		return nil, fmt.Errorf("failed to resolve user home dir: %w", err)
+		return nil, err
+	}
+
+	rt, err := runtimecfg.ResolveRuntime(profile)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve runtime from active profile: %w", err)
 	}
 
 	return &sqliteTableService{
-		storePath: filepath.Join(home, ".sqllm", "schema.db"),
+		storePath: rt.MetadataPath,
 		log:       log,
 	}, nil
 }
@@ -129,18 +133,29 @@ func (s *sqliteTableService) UpdateTableMetadata(update TableMetadataUpdate) err
 			return err
 		}
 
-		cfg, err := config.Load()
+		profile, err := config.LoadActiveProfile()
 		if err != nil {
-			return fmt.Errorf("failed to load config for embedding generation: %w", err)
+			return err
 		}
 
-		llmClient := &llm.OllamaClient{
-			BaseURL:    cfg.OllamaBaseURL,
-			Log:        s.log,
+		rt, err := runtimecfg.ResolveRuntime(profile)
+		if err != nil {
+			return fmt.Errorf("failed to resolve runtime from active profile: %w", err)
+		}
+
+		embedClient, err := llm.NewClient(llm.Config{
+			Provider:   llm.Provider(rt.Provider),
+			BaseURL:    rt.OllamaBaseURL,
+			APIKey:     rt.OpenRouterKey,
+			Model:      rt.Models.SQL,
 			HTTPClient: &http.Client{Timeout: 180 * time.Second},
+			Log:        s.log,
+		})
+		if err != nil {
+			return fmt.Errorf("failed to initialize embedding client: %w", err)
 		}
 
-		embedding, err := llmClient.Embed(cfg.Models.Embedding, normalizedIntent)
+		embedding, err := embedClient.Embed(rt.Models.Embedding, normalizedIntent)
 		if err != nil {
 			return fmt.Errorf("failed to generate embedding for table %s: %w", update.TableName, err)
 		}

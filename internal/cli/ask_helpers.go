@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/SrabanMondal/text2sql/internal/config"
 	"github.com/SrabanMondal/text2sql/internal/db"
 	"github.com/SrabanMondal/text2sql/internal/llm"
 )
@@ -107,7 +106,7 @@ func handleFindRelevantTables(
 	arguments map[string]any,
 	store db.Store,
 	llmClient llm.Client,
-	cfg *config.Config,
+	embeddingModel string,
 	fullTables, partialTables map[string]db.TableSchema,
 	log *slog.Logger,
 ) (newCount int, err error) {
@@ -125,7 +124,7 @@ func handleFindRelevantTables(
 
 	var allMatched []db.TableSchema
 	for _, term := range terms {
-		matched, err := store.FindRelevantTables(term, 5, llmClient, cfg.Models.Embedding)
+		matched, err := store.FindRelevantTables(term, 5, llmClient, embeddingModel)
 		if err != nil {
 			return 0, fmt.Errorf("vector search failed for %q: %w", term, err)
 		}
@@ -214,13 +213,13 @@ func performFallbackRetrieval(
 	query string,
 	store db.Store,
 	llmClient llm.Client,
-	cfg *config.Config,
+	embeddingModel string,
 	fullTables, partialTables map[string]db.TableSchema,
 	log *slog.Logger,
 ) string {
 	log.Info("attempting fallback retrieval", "threshold", fallbackThreshold)
 
-	tables, err := store.FindRelevantTablesWithThreshold(query, 5, fallbackThreshold, llmClient, cfg.Models.Embedding)
+	tables, err := store.FindRelevantTablesWithThreshold(query, 5, fallbackThreshold, llmClient, embeddingModel)
 	if err == nil && len(tables) > 0 {
 		ingestRetrievedTables(tables, fullTables, partialTables)
 		return "\nSystem Note: Initial retrieval found no high-confidence matches. The context below was retrieved at a lower confidence threshold (0.6). Verify before using."
@@ -264,21 +263,21 @@ func performInitialRetrieval(
 	query string,
 	store db.Store,
 	llmClient llm.Client,
-	cfg *config.Config,
+	embeddingModel string,
 	fullTables, partialTables map[string]db.TableSchema,
 	log *slog.Logger,
 ) string {
 	log.Info("performing initial auto-retrieval", "query", query)
 
-	tables, err := store.FindRelevantTables(query, 5, llmClient, cfg.Models.Embedding)
+	tables, err := store.FindRelevantTables(query, 5, llmClient, embeddingModel)
 	if err != nil {
 		log.Error("initial retrieval failed", "error", err)
-		return performFallbackRetrieval(query, store, llmClient, cfg, fullTables, partialTables, log)
+		return performFallbackRetrieval(query, store, llmClient, embeddingModel, fullTables, partialTables, log)
 	}
 
 	if len(tables) == 0 {
 		log.Info("initial retrieval returned no results, running fallback")
-		return performFallbackRetrieval(query, store, llmClient, cfg, fullTables, partialTables, log)
+		return performFallbackRetrieval(query, store, llmClient, embeddingModel, fullTables, partialTables, log)
 	}
 
 	ingestRetrievedTables(tables, fullTables, partialTables)

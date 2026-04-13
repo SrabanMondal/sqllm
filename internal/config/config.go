@@ -1,5 +1,4 @@
 // Package config defines persisted application configuration.
-// This file exists in internal/config because config loading and saving is an internal concern of the CLI.
 package config
 
 import (
@@ -7,73 +6,272 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
 
-// Models stores the model configuration.
+const defaultDirPerm = 0755
+
+// Models stores model names used by runtime flows.
 type Models struct {
 	Intent    string `yaml:"intent" json:"intent"`
 	SQL       string `yaml:"sql" json:"sql"`
 	Embedding string `yaml:"embedding" json:"embedding"`
 }
 
-// Config stores runtime settings for target database and local Ollama endpoints.
-type Config struct {
-	DatabaseURL   string `yaml:"database_url" json:"database_url"`
-	OllamaBaseURL string `yaml:"ollama_base_url" json:"ollama_base_url"`
-	Models        Models `yaml:"models" json:"models"`
+type OllamaProfile struct {
+	BaseURL string `yaml:"base_url" json:"base_url"`
 }
 
-func configPath() (string, error) {
+type OpenRouterProfile struct {
+	APIKey string `yaml:"api_key" json:"api_key"`
+}
+
+// Profile holds database-bound configuration.
+type Profile struct {
+	Name        string            `yaml:"name" json:"name"`
+	DatabaseURL string            `yaml:"database_url" json:"database_url"`
+	Provider    string            `yaml:"provider" json:"provider"`
+	Ollama      OllamaProfile     `yaml:"ollama" json:"ollama"`
+	OpenRouter  OpenRouterProfile `yaml:"openrouter" json:"openrouter"`
+	Models      Models            `yaml:"models" json:"models"`
+}
+
+type globalConfig struct {
+	ActiveProfile string `yaml:"active_profile" json:"active_profile"`
+}
+
+func sqllmDir() (string, error) {
 	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve user home dir: %w", err)
+	}
+
+	dir := filepath.Join(home, ".sqllm")
+	if err := os.MkdirAll(dir, defaultDirPerm); err != nil {
+		return "", fmt.Errorf("failed to create config directory: %w", err)
+	}
+
+	return dir, nil
+}
+
+func globalConfigPath() (string, error) {
+	dir, err := sqllmDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".sqllm", "config.yaml"), nil
+
+	return filepath.Join(dir, "config.yaml"), nil
 }
 
-// Load reads the configuration from ~/.sqllm/config.yaml
-func Load() (*Config, error) {
-	path, err := configPath()
+func profilesDir() (string, error) {
+	dir, err := sqllmDir()
 	if err != nil {
-		return nil, fmt.Errorf("failed to get config path: %w", err)
+		return "", err
+	}
+
+	profiles := filepath.Join(dir, "profiles")
+	if err := os.MkdirAll(profiles, defaultDirPerm); err != nil {
+		return "", fmt.Errorf("failed to create profiles directory: %w", err)
+	}
+
+	return profiles, nil
+}
+
+func validateProfileName(name string) error {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return errors.New("profile name cannot be empty")
+	}
+	if strings.Contains(trimmed, "/") || strings.Contains(trimmed, "\\") {
+		return errors.New("profile name cannot contain path separators")
+	}
+	return nil
+}
+
+func profilePath(name string) (string, error) {
+	if err := validateProfileName(name); err != nil {
+		return "", err
+	}
+
+	profiles, err := profilesDir()
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.Join(profiles, strings.TrimSpace(name)+".yaml"), nil
+}
+
+func loadGlobalConfig() (*globalConfig, error) {
+	path, err := globalConfigPath()
+	if err != nil {
+		return nil, err
 	}
 
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, errors.New("config file not found, please run 'sqllm config set'")
+			return &globalConfig{}, nil
 		}
-		return nil, fmt.Errorf("failed to read config file: %w", err)
+		return nil, fmt.Errorf("failed to read global config: %w", err)
 	}
 
-	var cfg Config
+	var cfg globalConfig
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("failed to parse config file: %w", err)
+		return nil, fmt.Errorf("failed to parse global config: %w", err)
 	}
 
 	return &cfg, nil
 }
 
-// Save writes the configuration to ~/.sqllm/config.yaml
-func Save(cfg *Config) error {
-	path, err := configPath()
-	if err != nil {
-		return fmt.Errorf("failed to get config path: %w", err)
+func saveGlobalConfig(cfg *globalConfig) error {
+	if cfg == nil {
+		return errors.New("global config is nil")
 	}
 
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return fmt.Errorf("failed to create config directory: %w", err)
+	path, err := globalConfigPath()
+	if err != nil {
+		return err
 	}
 
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
-		return fmt.Errorf("failed to serialize config: %w", err)
+		return fmt.Errorf("failed to serialize global config: %w", err)
 	}
 
 	if err := os.WriteFile(path, data, 0644); err != nil {
-		return fmt.Errorf("failed to write config file: %w", err)
+		return fmt.Errorf("failed to write global config: %w", err)
+	}
+
+	return nil
+}
+
+// LoadActiveProfile loads the profile selected in ~/.sqllm/config.yaml.
+func LoadActiveProfile() (*Profile, error) {
+	cfg, err := loadGlobalConfig()
+	if err != nil {
+		return nil, err
+	}
+
+	active := strings.TrimSpace(cfg.ActiveProfile)
+	if active == "" {
+		return nil, errors.New("no active profile found; run 'sqllm init' or 'sqllm profile use <name>'")
+	}
+
+	profile, err := LoadProfile(active)
+	if err != nil {
+		return nil, err
+	}
+
+	return profile, nil
+}
+
+// SaveProfile writes one profile under ~/.sqllm/profiles/<name>.yaml.
+func SaveProfile(p *Profile) error {
+	if p == nil {
+		return errors.New("profile is nil")
+	}
+
+	p.Name = strings.TrimSpace(p.Name)
+	if err := validateProfileName(p.Name); err != nil {
+		return err
+	}
+
+	path, err := profilePath(p.Name)
+	if err != nil {
+		return err
+	}
+
+	data, err := yaml.Marshal(p)
+	if err != nil {
+		return fmt.Errorf("failed to serialize profile %q: %w", p.Name, err)
+	}
+
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		return fmt.Errorf("failed to write profile %q: %w", p.Name, err)
+	}
+
+	return nil
+}
+
+// LoadProfile reads one named profile from ~/.sqllm/profiles.
+func LoadProfile(name string) (*Profile, error) {
+	path, err := profilePath(name)
+	if err != nil {
+		return nil, err
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("profile %q not found", strings.TrimSpace(name))
+		}
+		return nil, fmt.Errorf("failed to read profile %q: %w", strings.TrimSpace(name), err)
+	}
+
+	var p Profile
+	if err := yaml.Unmarshal(data, &p); err != nil {
+		return nil, fmt.Errorf("failed to parse profile %q: %w", strings.TrimSpace(name), err)
+	}
+
+	if strings.TrimSpace(p.Name) == "" {
+		p.Name = strings.TrimSpace(name)
+	}
+
+	return &p, nil
+}
+
+// ListProfiles returns profile names from ~/.sqllm/profiles.
+func ListProfiles() ([]string, error) {
+	dir, err := profilesDir()
+	if err != nil {
+		return nil, err
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read profiles directory: %w", err)
+	}
+
+	names := make([]string, 0)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".yaml") {
+			continue
+		}
+
+		names = append(names, strings.TrimSuffix(name, ".yaml"))
+	}
+
+	sort.Strings(names)
+	return names, nil
+}
+
+// SetActiveProfile updates ~/.sqllm/config.yaml active_profile.
+func SetActiveProfile(name string) error {
+	trimmed := strings.TrimSpace(name)
+	if err := validateProfileName(trimmed); err != nil {
+		return err
+	}
+
+	if _, err := LoadProfile(trimmed); err != nil {
+		return err
+	}
+
+	cfg, err := loadGlobalConfig()
+	if err != nil {
+		return err
+	}
+
+	cfg.ActiveProfile = trimmed
+	if err := saveGlobalConfig(cfg); err != nil {
+		return err
 	}
 
 	return nil

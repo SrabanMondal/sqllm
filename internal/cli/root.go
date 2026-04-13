@@ -10,10 +10,12 @@ func NewRootCommand() *cobra.Command {
 	}
 
 	root.AddCommand(
-		newConfigCommand(),
+		newInitCommand(),
+		newProfileCommand(),
 		newScanCommand(),
 		newEnrichCommand(),
 		newAskCommand(),
+		newEvalCommand(),
 		newListCommand(),
 		newSearchCommand(),
 		newExportCommand(),

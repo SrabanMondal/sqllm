@@ -1,0 +1,29 @@
+{
+  "name": "ecommerce_eval_v2",
+  "cases": [
+    {
+      "id": "q001",
+      "question": "How many inactive users have never logged in?",
+      "expected_sql": "SELECT COUNT(*) AS inactive_never_logged_in FROM users WHERE is_active = 0 AND last_login_at IS NULL;",
+      "required_tables": ["users"]
+    },
+    {
+      "id": "q002",
+      "question": "Show the 10 most expensive products that are not discontinued",
+      "expected_sql": "SELECT product_name, base_price FROM products WHERE discontinued_at IS NULL ORDER BY base_price DESC LIMIT 10;",
+      "required_tables": ["products"]
+    },
+    {
+      "id": "q003",
+      "question": "How many orders were cancelled?",
+      "expected_sql": "SELECT COUNT(*) AS cancelled_orders FROM orders WHERE status = 'cancelled';",
+      "required_tables": ["orders"]
+    },
+    {
+      "id": "q004",
+      "question": "List pending payments above 100 amount with their order id in descending order",
+      "expected_sql": "SELECT order_id, amount FROM payments WHERE payment_status = 'pending' AND amount > 100 ORDER BY amount DESC;",
+      "required_tables": ["payments"]
+    }
+  ]
+}
