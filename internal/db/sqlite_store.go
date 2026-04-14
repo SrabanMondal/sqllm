@@ -25,6 +25,7 @@ type Store interface {
 	FindRelevantTablesWithThreshold(query string, topK int, threshold float32, embedder llm.Client, model string) ([]TableSchema, error)
 	SearchTablesByKeyword(keyword string) ([]TableSchema, error)
 	UpdateIntent(tableName, intent, source string, confidence float64) error
+	UpdateColumnHint(tableName, columnName, hint string) error
 	SaveEmbedding(tableName string, vector []float32) error
 }
 

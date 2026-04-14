@@ -100,6 +100,55 @@ var evalTableIntents = map[string]string{
 	"order_coupons":     "Links orders to applied coupons and records discount amounts applied at checkout.",
 }
 
+var evalColumnSemanticHints = map[string]map[string]string{
+	"users": {
+		"loyalty_tier":        "customer loyalty tier text. exact values: 'bronze', 'silver', 'gold', 'platinum'.",
+		"is_active":           "binary account status flag. exact values: 1 (active), 0 (inactive).",
+		"referred_by_user_id": "self-reference to referring user id; NULL means no referral.",
+	},
+	"addresses": {
+		"address_type": "address role text. exact values: 'shipping', 'billing'.",
+		"state":        "state/region code. exact values: 'WA', 'TX', 'IL', 'CA', 'CO', 'FL', 'ON', 'LDN'.",
+		"country":      "country name text. exact values: 'USA', 'Canada', 'UK'.",
+		"is_default":   "binary default-address flag. exact values: 1 (default), 0 (non-default).",
+	},
+	"suppliers": {
+		"country":   "supplier country text. exact values: 'USA', 'Canada', 'Germany', 'India', 'Japan'.",
+		"is_active": "binary supplier active flag. exact values: 1 (active), 0 (inactive).",
+	},
+	"categories": {
+		"is_active": "binary category active flag. exact values: 1 (active), 0 (inactive).",
+	},
+	"products": {
+		"sku": "internal stock keeping unit identifier for products.",
+	},
+	"product_suppliers": {
+		"supplier_sku": "supplier-specific product identifier used by supplier catalog.",
+		"is_primary":   "binary preferred-supplier flag for product sourcing. exact values: 1 (primary), 0 (secondary).",
+	},
+	"inventory": {
+		"warehouse_code": "warehouse identifier text in pattern 'WH-<number>'.",
+	},
+	"orders": {
+		"status": "order lifecycle status text. exact values: 'pending_payment', 'processing', 'shipped', 'delivered', 'completed', 'returned', 'cancelled'.",
+		"notes":  "optional internal order note free text; common values include 'Gift order' and 'Address verification needed'.",
+	},
+	"payments": {
+		"payment_method": "payment method text. exact values: 'card', 'wallet', 'bank_transfer', 'cod'.",
+		"payment_status": "payment state text. exact values: 'pending', 'paid', 'failed'.",
+	},
+	"shipments": {
+		"carrier":            "shipping carrier name text. exact values: 'DHL', 'UPS', 'FedEx', 'USPS'.",
+		"delivery_exception": "shipment exception reason text. exact values: 'lost_in_transit', 'address_not_found'; NULL means no exception.",
+	},
+	"reviews": {
+		"rating": "integer customer rating from 1 to 5 inclusive.",
+	},
+	"coupons": {
+		"discount_type": "coupon discount type text. exact values: 'percent', 'fixed'.",
+	},
+}
+
 func RunEvaluation(input EvalRunnerInput) (*EvalRunResult, error) {
 	if input.BaseRuntime == nil {
 		return nil, fmt.Errorf("base runtime is required")
@@ -179,6 +228,13 @@ func runEvaluationMode(
 	recallSum := 0.0
 
 	for _, c := range dataset.Cases {
+		separator := strings.Repeat("-", 96)
+		log.Info(separator)
+		log.Info("eval query start", "mode", mode, "id", c.ID, "question", c.Question)
+		if expected := strings.TrimSpace(c.ExpectedSQL); expected != "" {
+			log.Info("eval expected SQL", "mode", mode, "id", c.ID, "sql", expected)
+		}
+
 		trace := &AskPipelineTrace{}
 		startedAt := time.Now()
 
@@ -530,12 +586,17 @@ func injectEvalIntentsAndEmbeddings(store db.Store, embedder llm.Client, embeddi
 	}
 
 	names := make([]string, 0, len(tables))
+	tableByName := make(map[string]db.TableSchema, len(tables))
 	for _, t := range tables {
-		names = append(names, strings.ToLower(strings.TrimSpace(t.TableName)))
+		normalizedName := strings.ToLower(strings.TrimSpace(t.TableName))
+		names = append(names, normalizedName)
+		tableByName[normalizedName] = t
 	}
 	sort.Strings(names)
+	totalHintUpdates := 0
 
 	for _, tableName := range names {
+		tableSchema := tableByName[tableName]
 		intent := evalTableIntents[tableName]
 		if strings.TrimSpace(intent) == "" {
 			intent = defaultEvalIntentForTable(tableName)
@@ -545,7 +606,18 @@ func injectEvalIntentsAndEmbeddings(store db.Store, embedder llm.Client, embeddi
 			return fmt.Errorf("failed to store intent for table %q: %w", tableName, err)
 		}
 
-		embedding, err := embedder.Embed(embeddingModel, intent)
+		hintPairs, err := buildAndStoreEvalColumnHints(store, tableName, tableSchema.Columns)
+		if err != nil {
+			return fmt.Errorf("failed to store column semantic hints for table %q: %w", tableName, err)
+		}
+		totalHintUpdates += len(hintPairs)
+
+		embeddingText := intent
+		if len(hintPairs) > 0 {
+			embeddingText += "\n\nColumn semantic hints:\n- " + strings.Join(hintPairs, "\n- ")
+		}
+
+		embedding, err := embedder.Embed(embeddingModel, embeddingText)
 		if err != nil {
 			return fmt.Errorf("failed to generate embedding for table %q: %w", tableName, err)
 		}
@@ -559,10 +631,45 @@ func injectEvalIntentsAndEmbeddings(store db.Store, embedder llm.Client, embeddi
 	}
 
 	if log != nil {
-		log.Info("eval metadata intents and embeddings injected", "tables", len(names), "embedding_model", embeddingModel)
+		log.Info("eval metadata intents and embeddings injected", "tables", len(names), "column_hints", totalHintUpdates, "embedding_model", embeddingModel)
 	}
 
 	return nil
+}
+
+func buildAndStoreEvalColumnHints(store db.Store, tableName string, columns []db.ColumnData) ([]string, error) {
+	hintsByColumn, ok := evalColumnSemanticHints[tableName]
+	if !ok || len(hintsByColumn) == 0 {
+		return nil, nil
+	}
+
+	columnNames := make([]string, 0, len(columns))
+	actualNameByLower := make(map[string]string, len(columns))
+	for _, col := range columns {
+		lower := strings.ToLower(strings.TrimSpace(col.Name))
+		if lower == "" {
+			continue
+		}
+		columnNames = append(columnNames, lower)
+		actualNameByLower[lower] = col.Name
+	}
+	sort.Strings(columnNames)
+
+	pairs := make([]string, 0, len(columnNames))
+	for _, lowerCol := range columnNames {
+		hint := strings.TrimSpace(hintsByColumn[lowerCol])
+		if hint == "" {
+			continue
+		}
+
+		actualName := actualNameByLower[lowerCol]
+		if err := store.UpdateColumnHint(tableName, actualName, hint); err != nil {
+			return nil, err
+		}
+		pairs = append(pairs, fmt.Sprintf("%s: %s", actualName, hint))
+	}
+
+	return pairs, nil
 }
 
 func defaultEvalIntentForTable(tableName string) string {

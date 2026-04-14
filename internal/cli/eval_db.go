@@ -80,6 +80,7 @@ CREATE TABLE categories (
 
 CREATE TABLE products (
 	id INTEGER PRIMARY KEY,
+	sku TEXT NOT NULL UNIQUE,
 	product_name TEXT NOT NULL,
 	category_id INTEGER NOT NULL,
 	base_price REAL NOT NULL,

@@ -85,8 +85,6 @@ func (c *OpenRouterClient) Generate(model string, prompt string, tools ...ToolDe
 		resolvedModel,
 		"tools_count",
 		len(tools),
-		"system_prompt",
-		c.SystemPrompt,
 	)
 
 	b, err := json.Marshal(reqBody)

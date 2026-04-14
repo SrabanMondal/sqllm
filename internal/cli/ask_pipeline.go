@@ -185,6 +185,15 @@ func runFullAgentMode(input AskPipelineInput, generationModel string, log *slog.
 	fullTables := make(map[string]db.TableSchema)
 	partialTables := make(map[string]db.TableSchema)
 	systemNote := performInitialRetrieval(input.Query, input.Store, input.AskClient, input.Runtime.Models.Embedding, fullTables, partialTables, log)
+	log.Info(
+		"initial schema context",
+		"initial_retrieved_tables",
+		collectRetrievedTables(fullTables, partialTables),
+		"full_tables",
+		sortedTableNames(fullTables),
+		"partial_tables",
+		sortedTableNames(partialTables),
+	)
 
 	seenToolCalls := make(map[string]bool)
 
@@ -201,6 +210,15 @@ func runFullAgentMode(input AskPipelineInput, generationModel string, log *slog.
 			PartialTables: len(partialTables),
 			PromptChars:   len(prompt),
 		}
+		log.Info(
+			"iteration schema context",
+			"iteration",
+			iterationNo,
+			"full_tables",
+			sortedTableNames(fullTables),
+			"partial_tables",
+			sortedTableNames(partialTables),
+		)
 
 		resp, err := input.AskClient.GenerateWithRetry(generationModel, prompt, llm.AskTools()...)
 		if err != nil {
@@ -214,6 +232,8 @@ func runFullAgentMode(input AskPipelineInput, generationModel string, log *slog.
 
 			for _, tc := range resp.ToolCalls {
 				toolNames = append(toolNames, tc.Name)
+				log.Info("tool called", "iteration", iterationNo, "tool", tc.Name, "arguments", tc.Arguments)
+				beforeTables := collectRetrievedTables(fullTables, partialTables)
 
 				key := toolCallKey(tc.Name, tc.Arguments)
 				if seenToolCalls[key] {
@@ -239,6 +259,21 @@ func runFullAgentMode(input AskPipelineInput, generationModel string, log *slog.
 					appendAskIterationTrace(input.Trace, iterTrace)
 					return "", 0, nil, fmt.Errorf("tool %q failed: %w", tc.Name, err)
 				}
+
+				afterTables := collectRetrievedTables(fullTables, partialTables)
+				log.Info(
+					"tool result",
+					"iteration",
+					iterationNo,
+					"tool",
+					tc.Name,
+					"retrieved_tables",
+					diffStringSets(afterTables, beforeTables),
+					"full_tables",
+					sortedTableNames(fullTables),
+					"partial_tables",
+					sortedTableNames(partialTables),
+				)
 				newTablesTotal += added
 			}
 
@@ -258,6 +293,7 @@ func runFullAgentMode(input AskPipelineInput, generationModel string, log *slog.
 			appendAskIterationTrace(input.Trace, iterTrace)
 			return "", 0, nil, fmt.Errorf("LLM returned empty response without tool calls")
 		}
+		log.Info("iteration generated SQL", "iteration", iterationNo, "sql", finalSQL)
 
 		iterTrace.ProducedSQL = true
 		appendAskIterationTrace(input.Trace, iterTrace)
@@ -271,6 +307,15 @@ func runSingleShotMode(input AskPipelineInput, generationModel string, log *slog
 	fullTables := make(map[string]db.TableSchema)
 	partialTables := make(map[string]db.TableSchema)
 	systemNote := performInitialRetrieval(input.Query, input.Store, input.AskClient, input.Runtime.Models.Embedding, fullTables, partialTables, log)
+	log.Info(
+		"initial schema context",
+		"initial_retrieved_tables",
+		collectRetrievedTables(fullTables, partialTables),
+		"full_tables",
+		sortedTableNames(fullTables),
+		"partial_tables",
+		sortedTableNames(partialTables),
+	)
 
 	prompt := buildPrompt(input.Query, fullTables, partialTables, input.Store, systemNote)
 	iterTrace := AskIterationTrace{
@@ -291,6 +336,7 @@ func runSingleShotMode(input AskPipelineInput, generationModel string, log *slog
 		appendAskIterationTrace(input.Trace, iterTrace)
 		return "", 0, nil, fmt.Errorf("LLM returned empty response in single_shot mode")
 	}
+	log.Info("iteration generated SQL", "iteration", 1, "sql", finalSQL)
 
 	iterTrace.ProducedSQL = true
 	appendAskIterationTrace(input.Trace, iterTrace)
@@ -315,6 +361,11 @@ func runNoAgentMode(input AskPipelineInput, generationModel string) (string, int
 		appendAskIterationTrace(input.Trace, iterTrace)
 		return "", 0, nil, fmt.Errorf("LLM returned empty response in no_agent mode")
 	}
+	log := input.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	log.Info("iteration generated SQL", "iteration", 1, "sql", finalSQL)
 
 	iterTrace.ProducedSQL = true
 	appendAskIterationTrace(input.Trace, iterTrace)
@@ -364,4 +415,29 @@ func collectRetrievedTables(fullTables, partialTables map[string]db.TableSchema)
 	}
 	sort.Strings(tables)
 	return tables
+}
+
+func sortedTableNames(tables map[string]db.TableSchema) []string {
+	names := make([]string, 0, len(tables))
+	for name := range tables {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func diffStringSets(after, before []string) []string {
+	beforeSet := make(map[string]struct{}, len(before))
+	for _, v := range before {
+		beforeSet[v] = struct{}{}
+	}
+
+	delta := make([]string, 0)
+	for _, v := range after {
+		if _, exists := beforeSet[v]; !exists {
+			delta = append(delta, v)
+		}
+	}
+	sort.Strings(delta)
+	return delta
 }

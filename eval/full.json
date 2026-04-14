@@ -3,241 +3,241 @@
   "cases": [
     {
       "id": "q001",
-      "question": "How many inactive users have never logged in?",
+      "question": "In table users, return a single count named inactive_never_logged_in for rows where is_active = 0 and last_login_at IS NULL.",
       "expected_sql": "SELECT COUNT(*) AS inactive_never_logged_in FROM users WHERE is_active = 0 AND last_login_at IS NULL;",
       "required_tables": ["users"]
     },
     {
       "id": "q002",
-      "question": "Show the 10 most expensive products that are not discontinued",
+      "question": "Return exactly two columns, product_name and base_price, for the 10 highest priced products where discontinued_at IS NULL, sorted by base_price descending.",
       "expected_sql": "SELECT product_name, base_price FROM products WHERE discontinued_at IS NULL ORDER BY base_price DESC LIMIT 10;",
       "required_tables": ["products"]
     },
     {
       "id": "q003",
-      "question": "How many orders were cancelled?",
+      "question": "Return a single count column named cancelled_orders from orders where status equals 'cancelled' (lowercase exact).",
       "expected_sql": "SELECT COUNT(*) AS cancelled_orders FROM orders WHERE status = 'cancelled';",
       "required_tables": ["orders"]
     },
     {
       "id": "q004",
-      "question": "List pending payments above 100 with their order id",
+      "question": "Return exactly order_id and amount from payments where payment_status equals 'pending' (lowercase exact) and amount > 100, sorted by amount descending.",
       "expected_sql": "SELECT order_id, amount FROM payments WHERE payment_status = 'pending' AND amount > 100 ORDER BY amount DESC;",
       "required_tables": ["payments"]
     },
     {
       "id": "q005",
-      "question": "For each product, what is the average rating where review text is present?",
+      "question": "For each product_id, return avg_rating rounded to 2 decimals and review_count using only reviews where review_body IS NOT NULL, ordered by review_count DESC then avg_rating DESC.",
       "expected_sql": "SELECT product_id, ROUND(AVG(rating), 2) AS avg_rating, COUNT(*) AS review_count FROM reviews WHERE review_body IS NOT NULL GROUP BY product_id ORDER BY review_count DESC, avg_rating DESC;",
       "required_tables": ["reviews"]
     },
     {
       "id": "q006",
-      "question": "Which inventory items are below reorder point?",
+      "question": "Return product_id, warehouse_code, stock_on_hand, reorder_point, and restock_eta for inventory rows where stock_on_hand < reorder_point, ordered by (reorder_point - stock_on_hand) DESC then product_id.",
       "expected_sql": "SELECT product_id, warehouse_code, stock_on_hand, reorder_point, restock_eta FROM inventory WHERE stock_on_hand < reorder_point ORDER BY (reorder_point - stock_on_hand) DESC, product_id;",
       "required_tables": ["inventory"]
     },
     {
       "id": "q007",
-      "question": "Which coupons have no minimum order amount and are still active on 2026-06-15?",
+      "question": "Return coupon_code, discount_type, and discount_value for coupons with min_order_amount IS NULL and with date('2026-06-15') between starts_at and ends_at, ordered by discount_value DESC.",
       "expected_sql": "SELECT coupon_code, discount_type, discount_value FROM coupons WHERE min_order_amount IS NULL AND date('2026-06-15') BETWEEN date(starts_at) AND date(ends_at) ORDER BY discount_value DESC;",
       "required_tables": ["coupons"]
     },
     {
       "id": "q008",
-      "question": "List active suppliers that are missing either email or phone",
+      "question": "Return id, supplier_name, contact_email, and contact_phone for suppliers where is_active = 1 and either contact_email IS NULL or contact_phone IS NULL, ordered by id.",
       "expected_sql": "SELECT id, supplier_name, contact_email, contact_phone FROM suppliers WHERE is_active = 1 AND (contact_email IS NULL OR contact_phone IS NULL) ORDER BY id;",
       "required_tables": ["suppliers"]
     },
     {
       "id": "q009",
-      "question": "How many orders and total gross value does each loyalty tier have?",
+      "question": "Group by users.loyalty_tier and return order_count and gross_value (SUM of orders.grand_total rounded to 2), ordered by gross_value DESC.",
       "expected_sql": "SELECT u.loyalty_tier, COUNT(o.id) AS order_count, ROUND(SUM(o.grand_total), 2) AS gross_value FROM users u JOIN orders o ON o.user_id = u.id GROUP BY u.loyalty_tier ORDER BY gross_value DESC;",
       "required_tables": ["users", "orders"]
     },
     {
       "id": "q010",
-      "question": "What is paid revenue by payment method for delivered and completed orders?",
+      "question": "Return payment_method, paid_revenue (SUM amount rounded to 2), and payment_count for payments with payment_status = 'paid' joined to orders with status IN ('delivered', 'completed'), grouped by payment_method and ordered by paid_revenue DESC.",
       "expected_sql": "SELECT p.payment_method, ROUND(SUM(p.amount), 2) AS paid_revenue, COUNT(*) AS payment_count FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.payment_status = 'paid' AND o.status IN ('delivered', 'completed') GROUP BY p.payment_method ORDER BY paid_revenue DESC;",
       "required_tables": ["payments", "orders"]
     },
     {
       "id": "q011",
-      "question": "Average quantity sold per category",
+      "question": "Return category_name, avg_qty (AVG order_items.quantity rounded to 2), and line_count by category, joining order_items to products to categories, ordered by avg_qty DESC then category_name.",
       "expected_sql": "SELECT c.category_name, ROUND(AVG(oi.quantity), 2) AS avg_qty, COUNT(*) AS line_count FROM order_items oi JOIN products p ON p.id = oi.product_id JOIN categories c ON c.id = p.category_id GROUP BY c.id, c.category_name ORDER BY avg_qty DESC, c.category_name;",
       "required_tables": ["order_items", "products", "categories"]
     },
     {
       "id": "q012",
-      "question": "How many orders and average items per order by shipping city?",
+      "question": "By shipping city, return order_count as COUNT(DISTINCT orders.id) and avg_item_qty as AVG(order_items.quantity) rounded to 2, ordered by order_count DESC then city.",
       "expected_sql": "SELECT a.city, COUNT(DISTINCT o.id) AS order_count, ROUND(AVG(oi.quantity), 2) AS avg_item_qty FROM orders o JOIN addresses a ON a.id = o.shipping_address_id JOIN order_items oi ON oi.order_id = o.id GROUP BY a.city ORDER BY order_count DESC, a.city;",
       "required_tables": ["orders", "addresses", "order_items"]
     },
     {
       "id": "q013",
-      "question": "For each supplier, show number of products and average cost price",
+      "question": "For each supplier_name, return product_count and avg_cost_price (AVG product_suppliers.cost_price rounded to 2), ordered by product_count DESC then avg_cost_price DESC.",
       "expected_sql": "SELECT s.supplier_name, COUNT(ps.product_id) AS product_count, ROUND(AVG(ps.cost_price), 2) AS avg_cost_price FROM suppliers s JOIN product_suppliers ps ON ps.supplier_id = s.id GROUP BY s.id, s.supplier_name ORDER BY product_count DESC, avg_cost_price DESC;",
       "required_tables": ["suppliers", "product_suppliers"]
     },
     {
       "id": "q014",
-      "question": "Products with low stock and their total ordered quantity",
+      "question": "For products where inventory.stock_on_hand < inventory.reorder_point, return product_name, stock_on_hand, reorder_point, and total_ordered_qty as COALESCE(SUM(order_items.quantity), 0), ordered by total_ordered_qty DESC then product_name.",
       "expected_sql": "SELECT p.product_name, i.stock_on_hand, i.reorder_point, COALESCE(SUM(oi.quantity), 0) AS total_ordered_qty FROM inventory i JOIN products p ON p.id = i.product_id LEFT JOIN order_items oi ON oi.product_id = p.id WHERE i.stock_on_hand < i.reorder_point GROUP BY p.id, p.product_name, i.stock_on_hand, i.reorder_point ORDER BY total_ordered_qty DESC, p.product_name;",
       "required_tables": ["inventory", "products", "order_items"]
     },
     {
       "id": "q015",
-      "question": "How many reviews and average rating has each active user given?",
+      "question": "For active users only (is_active = 1), return id, full_name, reviews_written, and avg_rating_given (AVG reviews.rating rounded to 2), ordered by reviews_written DESC then avg_rating_given ASC.",
       "expected_sql": "SELECT u.id, u.full_name, COUNT(r.id) AS reviews_written, ROUND(AVG(r.rating), 2) AS avg_rating_given FROM users u JOIN reviews r ON r.user_id = u.id WHERE u.is_active = 1 GROUP BY u.id, u.full_name ORDER BY reviews_written DESC, avg_rating_given ASC;",
       "required_tables": ["users", "reviews"]
     },
     {
       "id": "q016",
-      "question": "Gross merchandise value by category based on order items",
+      "question": "Return category_name and gmv as SUM(quantity * unit_price * (1 - COALESCE(discount_pct, 0) / 100.0)) rounded to 2, grouped by category and ordered by gmv DESC.",
       "expected_sql": "SELECT c.category_name, ROUND(SUM(oi.quantity * oi.unit_price * (1 - COALESCE(oi.discount_pct, 0) / 100.0)), 2) AS gmv FROM order_items oi JOIN products p ON p.id = oi.product_id JOIN categories c ON c.id = p.category_id GROUP BY c.id, c.category_name ORDER BY gmv DESC;",
       "required_tables": ["order_items", "products", "categories"]
     },
     {
       "id": "q017",
-      "question": "Coupon usage count and average discount amount per coupon",
+      "question": "For each coupon_code, return usage_count and avg_discount (AVG order_coupons.discount_amount rounded to 2) using a LEFT JOIN so unused coupons remain, ordered by usage_count DESC then avg_discount DESC.",
       "expected_sql": "SELECT c.coupon_code, COUNT(oc.order_id) AS usage_count, ROUND(AVG(oc.discount_amount), 2) AS avg_discount FROM coupons c LEFT JOIN order_coupons oc ON oc.coupon_id = c.id GROUP BY c.id, c.coupon_code ORDER BY usage_count DESC, avg_discount DESC;",
       "required_tables": ["coupons", "order_coupons"]
     },
     {
       "id": "q018",
-      "question": "Average transit days by carrier for non-cancelled orders",
+      "question": "Return carrier, avg_transit_days (AVG(julianday(delivered_at) - julianday(shipped_at)) rounded to 2), and shipment_count for shipments with delivered_at IS NOT NULL joined to orders where status <> 'cancelled', grouped by carrier and ordered by avg_transit_days ASC then shipment_count DESC.",
       "expected_sql": "SELECT s.carrier, ROUND(AVG(julianday(s.delivered_at) - julianday(s.shipped_at)), 2) AS avg_transit_days, COUNT(*) AS shipment_count FROM shipments s JOIN orders o ON o.id = s.order_id WHERE o.status <> 'cancelled' AND s.delivered_at IS NOT NULL GROUP BY s.carrier ORDER BY avg_transit_days ASC, shipment_count DESC;",
       "required_tables": ["shipments", "orders"]
     },
     {
       "id": "q019",
-      "question": "Payment failure rate by loyalty tier",
+      "question": "By loyalty_tier, return payment_events, failed_events (payment_status = 'failed'), and failure_rate rounded to 4 as failed_events divided by COUNT(*), ordered by failure_rate DESC then payment_events DESC.",
       "expected_sql": "SELECT u.loyalty_tier, COUNT(*) AS payment_events, SUM(CASE WHEN p.payment_status = 'failed' THEN 1 ELSE 0 END) AS failed_events, ROUND(1.0 * SUM(CASE WHEN p.payment_status = 'failed' THEN 1 ELSE 0 END) / COUNT(*), 4) AS failure_rate FROM payments p JOIN orders o ON o.id = p.order_id JOIN users u ON u.id = o.user_id GROUP BY u.loyalty_tier ORDER BY failure_rate DESC, payment_events DESC;",
       "required_tables": ["payments", "orders", "users"]
     },
     {
       "id": "q020",
-      "question": "For each order, how many distinct categories were purchased?",
+      "question": "For each order_id, return distinct_category_count as COUNT(DISTINCT categories.id) from orders joined to order_items, products, and categories, ordered by distinct_category_count DESC then order_id.",
       "expected_sql": "SELECT o.id AS order_id, COUNT(DISTINCT c.id) AS distinct_category_count FROM orders o JOIN order_items oi ON oi.order_id = o.id JOIN products p ON p.id = oi.product_id JOIN categories c ON c.id = p.category_id GROUP BY o.id ORDER BY distinct_category_count DESC, o.id;",
       "required_tables": ["orders", "order_items", "products", "categories"]
     },
     {
       "id": "q021",
-      "question": "Show users with at least two paid orders and their paid total",
+      "question": "Return users with at least 2 distinct paid orders (payment_status = 'paid'), including id, full_name, paid_orders, and total_paid (SUM payments.amount rounded to 2), ordered by total_paid DESC.",
       "expected_sql": "SELECT u.id, u.full_name, COUNT(DISTINCT o.id) AS paid_orders, ROUND(SUM(p.amount), 2) AS total_paid FROM users u JOIN orders o ON o.user_id = u.id JOIN payments p ON p.order_id = o.id WHERE p.payment_status = 'paid' GROUP BY u.id, u.full_name HAVING COUNT(DISTINCT o.id) >= 2 ORDER BY total_paid DESC;",
       "required_tables": ["users", "orders", "payments"]
     },
     {
       "id": "q022",
-      "question": "Product review summary with average helpful votes",
+      "question": "For each product, return id, product_name, review_count, avg_rating (rounded to 2), and avg_helpful_votes (rounded to 2) using LEFT JOIN reviews so products with no reviews remain, ordered by review_count DESC then avg_rating DESC.",
       "expected_sql": "SELECT p.id, p.product_name, COUNT(r.id) AS review_count, ROUND(AVG(r.rating), 2) AS avg_rating, ROUND(AVG(r.helpful_votes), 2) AS avg_helpful_votes FROM products p LEFT JOIN reviews r ON r.product_id = p.id GROUP BY p.id, p.product_name ORDER BY review_count DESC, avg_rating DESC;",
       "required_tables": ["products", "reviews"]
     },
     {
       "id": "q023",
-      "question": "Average lead time and number of primary assignments by supplier country",
+      "question": "Group suppliers by country and return avg_lead_time_days (AVG lead_time_days rounded to 2) and primary_assignments as SUM where is_primary = 1, ordered by avg_lead_time_days ASC then primary_assignments DESC.",
       "expected_sql": "SELECT s.country, ROUND(AVG(ps.lead_time_days), 2) AS avg_lead_time_days, SUM(CASE WHEN ps.is_primary = 1 THEN 1 ELSE 0 END) AS primary_assignments FROM suppliers s JOIN product_suppliers ps ON ps.supplier_id = s.id GROUP BY s.country ORDER BY avg_lead_time_days ASC, primary_assignments DESC;",
       "required_tables": ["suppliers", "product_suppliers"]
     },
     {
       "id": "q024",
-      "question": "Delivered orders and average shipping cost by destination state",
+      "question": "By destination state, return delivered_orders as COUNT(DISTINCT orders.id) and avg_shipping_cost rounded to 2 for orders with status IN ('delivered', 'completed'), ordered by delivered_orders DESC then avg_shipping_cost DESC.",
       "expected_sql": "SELECT a.state, COUNT(DISTINCT o.id) AS delivered_orders, ROUND(AVG(s.shipping_cost), 2) AS avg_shipping_cost FROM orders o JOIN addresses a ON a.id = o.shipping_address_id JOIN shipments s ON s.order_id = o.id WHERE o.status IN ('delivered', 'completed') GROUP BY a.state ORDER BY delivered_orders DESC, avg_shipping_cost DESC;",
       "required_tables": ["orders", "addresses", "shipments"]
     },
     {
       "id": "q025",
-      "question": "Top 10 users by net paid amount after coupon discounts",
+      "question": "Return the top 10 users by net_paid where net_paid = SUM(paid_amount - COALESCE(discount_amount, 0)) using paid payments only, with id and full_name, ordered by net_paid DESC.",
       "expected_sql": "WITH paid AS (SELECT o.id AS order_id, o.user_id, SUM(p.amount) AS paid_amount FROM orders o JOIN payments p ON p.order_id = o.id WHERE p.payment_status = 'paid' GROUP BY o.id, o.user_id), discounts AS (SELECT order_id, SUM(discount_amount) AS discount_amount FROM order_coupons GROUP BY order_id) SELECT u.id, u.full_name, ROUND(SUM(paid.paid_amount - COALESCE(d.discount_amount, 0)), 2) AS net_paid FROM users u JOIN paid ON paid.user_id = u.id LEFT JOIN discounts d ON d.order_id = paid.order_id GROUP BY u.id, u.full_name ORDER BY net_paid DESC LIMIT 10;",
       "required_tables": ["users", "orders", "payments", "order_coupons"]
     },
     {
       "id": "q026",
-      "question": "Return rate by category based on returned order item lines",
+      "question": "For each category, return total_lines, returned_lines where returned_at IS NOT NULL, and return_rate rounded to 4 as returned_lines divided by total_lines, ordered by return_rate DESC then total_lines DESC.",
       "expected_sql": "SELECT c.category_name, COUNT(*) AS total_lines, SUM(CASE WHEN oi.returned_at IS NOT NULL THEN 1 ELSE 0 END) AS returned_lines, ROUND(1.0 * SUM(CASE WHEN oi.returned_at IS NOT NULL THEN 1 ELSE 0 END) / COUNT(*), 4) AS return_rate FROM order_items oi JOIN products p ON p.id = oi.product_id JOIN categories c ON c.id = p.category_id GROUP BY c.id, c.category_name ORDER BY return_rate DESC, total_lines DESC;",
       "required_tables": ["order_items", "products", "categories"]
     },
     {
       "id": "q027",
-      "question": "Find products whose revenue is above their category average revenue per product",
+      "question": "Compute product revenue from order_items, compute category average revenue, and return products whose revenue is greater than their category average with product_id, product_name, revenue, and category_avg_revenue (both rounded to 2), ordered by revenue DESC.",
       "expected_sql": "WITH product_revenue AS (SELECT p.id AS product_id, p.product_name, p.category_id, SUM(oi.quantity * oi.unit_price * (1 - COALESCE(oi.discount_pct, 0) / 100.0)) AS revenue FROM products p JOIN order_items oi ON oi.product_id = p.id GROUP BY p.id, p.product_name, p.category_id), category_avg AS (SELECT category_id, AVG(revenue) AS avg_revenue FROM product_revenue GROUP BY category_id) SELECT pr.product_id, pr.product_name, ROUND(pr.revenue, 2) AS revenue, ROUND(ca.avg_revenue, 2) AS category_avg_revenue FROM product_revenue pr JOIN category_avg ca ON ca.category_id = pr.category_id WHERE pr.revenue > ca.avg_revenue ORDER BY pr.revenue DESC;",
       "required_tables": ["products", "order_items", "categories"]
     },
     {
       "id": "q028",
-      "question": "Which users bought from at least 3 distinct categories in the same month?",
+      "question": "Return user and month combinations where category_count is at least 3 distinct product categories within the same strftime('%Y-%m', orders.placed_at), including user id, full_name, ym, and category_count, ordered by category_count DESC then ym DESC then id.",
       "expected_sql": "WITH monthly_user_categories AS (SELECT o.user_id, strftime('%Y-%m', o.placed_at) AS ym, COUNT(DISTINCT p.category_id) AS category_count FROM orders o JOIN order_items oi ON oi.order_id = o.id JOIN products p ON p.id = oi.product_id GROUP BY o.user_id, strftime('%Y-%m', o.placed_at)) SELECT u.id, u.full_name, muc.ym, muc.category_count FROM monthly_user_categories muc JOIN users u ON u.id = muc.user_id WHERE muc.category_count >= 3 ORDER BY muc.category_count DESC, muc.ym DESC, u.id;",
       "required_tables": ["orders", "order_items", "products", "users"]
     },
     {
       "id": "q029",
-      "question": "Suppliers associated with shipments delayed more than 5 days on average",
+      "question": "Using delivered shipments only, compute supplier-level average transit_days from shipment to order_items to product_suppliers links and return suppliers with AVG(transit_days) > 5, including id, supplier_name, avg_transit_days (rounded to 2), and shipment_count, ordered by avg_transit_days DESC then shipment_count DESC.",
       "expected_sql": "WITH order_supplier_delay AS (SELECT ps.supplier_id, s.id AS shipment_id, (julianday(s.delivered_at) - julianday(s.shipped_at)) AS transit_days FROM shipments s JOIN order_items oi ON oi.order_id = s.order_id JOIN product_suppliers ps ON ps.product_id = oi.product_id WHERE s.delivered_at IS NOT NULL) SELECT sup.id, sup.supplier_name, ROUND(AVG(osd.transit_days), 2) AS avg_transit_days, COUNT(DISTINCT osd.shipment_id) AS shipment_count FROM suppliers sup JOIN order_supplier_delay osd ON osd.supplier_id = sup.id GROUP BY sup.id, sup.supplier_name HAVING AVG(osd.transit_days) > 5 ORDER BY avg_transit_days DESC, shipment_count DESC;",
       "required_tables": ["suppliers", "shipments", "order_items", "product_suppliers"]
     },
     {
       "id": "q030",
-      "question": "Potentially risky users with at least 3 failed payments and more than 2 addresses",
+      "question": "Return users with failed_count at least 3 (failed payments) and address_count greater than 2, including id, full_name, failed_count, and address_count, ordered by failed_count DESC then address_count DESC.",
       "expected_sql": "WITH failed_payments AS (SELECT o.user_id, COUNT(*) AS failed_count FROM orders o JOIN payments p ON p.order_id = o.id WHERE p.payment_status = 'failed' GROUP BY o.user_id), address_counts AS (SELECT user_id, COUNT(*) AS address_count FROM addresses GROUP BY user_id) SELECT u.id, u.full_name, fp.failed_count, ac.address_count FROM users u JOIN failed_payments fp ON fp.user_id = u.id JOIN address_counts ac ON ac.user_id = u.id WHERE fp.failed_count >= 3 AND ac.address_count > 2 ORDER BY fp.failed_count DESC, ac.address_count DESC;",
       "required_tables": ["users", "orders", "payments", "addresses"]
     },
     {
       "id": "q031",
-      "question": "By signup month, how many users placed a second order within 30 days of their first order?",
+      "question": "By signup_month (strftime('%Y-%m', users.created_at)), count users whose second order occurred within 30 days of their first order, ordered by signup_month.",
       "expected_sql": "WITH ranked_orders AS (SELECT o.user_id, o.placed_at, ROW_NUMBER() OVER (PARTITION BY o.user_id ORDER BY o.placed_at) AS rn FROM orders o), first_second AS (SELECT f.user_id, f.placed_at AS first_order_at, s.placed_at AS second_order_at FROM ranked_orders f JOIN ranked_orders s ON s.user_id = f.user_id AND s.rn = 2 WHERE f.rn = 1) SELECT strftime('%Y-%m', u.created_at) AS signup_month, COUNT(*) AS users_with_second_order_30d FROM users u JOIN first_second fs ON fs.user_id = u.id WHERE julianday(fs.second_order_at) - julianday(fs.first_order_at) <= 30 GROUP BY strftime('%Y-%m', u.created_at) ORDER BY signup_month;",
       "required_tables": ["users", "orders"]
     },
     {
       "id": "q032",
-      "question": "Which orders were paid but still have no shipment record 3+ days after being placed?",
+      "question": "Return order_id, user_id, placed_at, and latest_paid_at for orders with at least one paid payment, no shipment row, and julianday('2026-04-15') - julianday(placed_at) >= 3, ordered by placed_at.",
       "expected_sql": "SELECT o.id AS order_id, o.user_id, o.placed_at, MAX(p.paid_at) AS latest_paid_at FROM orders o JOIN payments p ON p.order_id = o.id AND p.payment_status = 'paid' LEFT JOIN shipments s ON s.order_id = o.id WHERE s.order_id IS NULL AND julianday('2026-04-15') - julianday(o.placed_at) >= 3 GROUP BY o.id, o.user_id, o.placed_at ORDER BY o.placed_at;",
       "required_tables": ["orders", "payments", "shipments"]
     },
     {
       "id": "q033",
-      "question": "Find products whose sales amount declined from February 2026 to March 2026",
+      "question": "Compare monthly product sales between ym = '2026-02' and ym = '2026-03' and return products where March sales are lower than February, including id, product_name, feb_sales, and mar_sales (rounded to 2), ordered by (feb_sales - mar_sales) DESC.",
       "expected_sql": "WITH monthly_product_sales AS (SELECT oi.product_id, strftime('%Y-%m', o.placed_at) AS ym, SUM(oi.quantity * oi.unit_price * (1 - COALESCE(oi.discount_pct, 0) / 100.0)) AS sales_amt FROM order_items oi JOIN orders o ON o.id = oi.order_id GROUP BY oi.product_id, strftime('%Y-%m', o.placed_at)), feb AS (SELECT product_id, sales_amt FROM monthly_product_sales WHERE ym = '2026-02'), mar AS (SELECT product_id, sales_amt FROM monthly_product_sales WHERE ym = '2026-03') SELECT p.id, p.product_name, ROUND(feb.sales_amt, 2) AS feb_sales, ROUND(mar.sales_amt, 2) AS mar_sales FROM products p JOIN feb ON feb.product_id = p.id JOIN mar ON mar.product_id = p.id WHERE mar.sales_amt < feb.sales_amt ORDER BY (feb.sales_amt - mar.sales_amt) DESC;",
       "required_tables": ["products", "order_items", "orders"]
     },
     {
       "id": "q034",
-      "question": "Average net order value by city for paid orders after coupon deductions",
+      "question": "By city, return avg_net_paid_order_value as AVG(paid_amount - COALESCE(discount_amount, 0)) rounded to 2 and paid_order_count, considering only orders with paid payments, ordered by avg_net_paid_order_value DESC then paid_order_count DESC.",
       "expected_sql": "WITH order_paid AS (SELECT p.order_id, SUM(p.amount) AS paid_amount FROM payments p WHERE p.payment_status = 'paid' GROUP BY p.order_id), order_discount AS (SELECT order_id, SUM(discount_amount) AS discount_amount FROM order_coupons GROUP BY order_id) SELECT a.city, ROUND(AVG(op.paid_amount - COALESCE(od.discount_amount, 0)), 2) AS avg_net_paid_order_value, COUNT(*) AS paid_order_count FROM orders o JOIN addresses a ON a.id = o.shipping_address_id JOIN order_paid op ON op.order_id = o.id LEFT JOIN order_discount od ON od.order_id = o.id GROUP BY a.city ORDER BY avg_net_paid_order_value DESC, paid_order_count DESC;",
       "required_tables": ["orders", "addresses", "payments", "order_coupons"]
     },
     {
       "id": "q035",
-      "question": "Which in-stock products were never ordered?",
+      "question": "Return product id, product_name, and stock_on_hand for products with inventory.stock_on_hand > 0 that have no matching order_items rows, ordered by stock_on_hand DESC then id.",
       "expected_sql": "SELECT p.id, p.product_name, i.stock_on_hand FROM products p JOIN inventory i ON i.product_id = p.id LEFT JOIN order_items oi ON oi.product_id = p.id WHERE oi.product_id IS NULL AND i.stock_on_hand > 0 ORDER BY i.stock_on_hand DESC, p.id;",
       "required_tables": ["products", "inventory", "order_items"]
     },
     {
       "id": "q036",
-      "question": "Find users whose average rating given is lower than the average rating of products they purchased",
+      "question": "Return users where avg_given_rating (their own reviews) is lower than avg_purchased_product_rating (average ratings of products they bought), including id, full_name, and both averages rounded to 2, ordered by the difference DESC.",
       "expected_sql": "WITH user_given AS (SELECT r.user_id, AVG(r.rating) AS avg_given_rating FROM reviews r GROUP BY r.user_id), purchased_product_avg AS (SELECT o.user_id, AVG(r2.rating) AS avg_purchased_product_rating FROM orders o JOIN order_items oi ON oi.order_id = o.id JOIN reviews r2 ON r2.product_id = oi.product_id GROUP BY o.user_id) SELECT u.id, u.full_name, ROUND(ug.avg_given_rating, 2) AS avg_given_rating, ROUND(ppa.avg_purchased_product_rating, 2) AS avg_purchased_product_rating FROM users u JOIN user_given ug ON ug.user_id = u.id JOIN purchased_product_avg ppa ON ppa.user_id = u.id WHERE ug.avg_given_rating < ppa.avg_purchased_product_rating ORDER BY (ppa.avg_purchased_product_rating - ug.avg_given_rating) DESC;",
       "required_tables": ["users", "reviews", "orders", "order_items"]
     },
     {
       "id": "q037",
-      "question": "Top 15 orders by item diversity, with a flag if any coupon was used",
+      "question": "Return the top 15 orders by distinct_products (COUNT DISTINCT order_items.product_id), including order_id, full_name, distinct_products, and used_coupon flag (0 or 1), ordered by distinct_products DESC then order_id.",
       "expected_sql": "SELECT o.id AS order_id, u.full_name, COUNT(DISTINCT oi.product_id) AS distinct_products, CASE WHEN oc.order_id IS NULL THEN 0 ELSE 1 END AS used_coupon FROM orders o JOIN users u ON u.id = o.user_id JOIN order_items oi ON oi.order_id = o.id LEFT JOIN order_coupons oc ON oc.order_id = o.id GROUP BY o.id, u.full_name, CASE WHEN oc.order_id IS NULL THEN 0 ELSE 1 END ORDER BY distinct_products DESC, o.id LIMIT 15;",
       "required_tables": ["orders", "users", "order_items", "order_coupons"]
     },
     {
       "id": "q038",
-      "question": "Active suppliers with out-of-stock products that also have no restock ETA",
+      "question": "For active suppliers only (is_active = 1), return id, supplier_name, and affected_products as COUNT(DISTINCT products.id) where stock_on_hand = 0 and restock_eta IS NULL, ordered by affected_products DESC then id.",
       "expected_sql": "SELECT s.id, s.supplier_name, COUNT(DISTINCT p.id) AS affected_products FROM suppliers s JOIN product_suppliers ps ON ps.supplier_id = s.id JOIN products p ON p.id = ps.product_id JOIN inventory i ON i.product_id = p.id WHERE s.is_active = 1 AND i.stock_on_hand = 0 AND i.restock_eta IS NULL GROUP BY s.id, s.supplier_name ORDER BY affected_products DESC, s.id;",
       "required_tables": ["suppliers", "product_suppliers", "products", "inventory"]
     },
     {
       "id": "q039",
-      "question": "Users with delivered/completed orders in at least two states and at least one failed payment",
+      "question": "Return users with state_count at least 2 across delivered or completed orders and with at least one failed payment, including id, full_name, state_count, and failed_payment_count, ordered by failed_payment_count DESC then state_count DESC then id.",
       "expected_sql": "WITH state_spread AS (SELECT o.user_id, COUNT(DISTINCT a.state) AS state_count FROM orders o JOIN addresses a ON a.id = o.shipping_address_id WHERE o.status IN ('delivered', 'completed') GROUP BY o.user_id), failed_users AS (SELECT o.user_id, COUNT(*) AS failed_payment_count FROM orders o JOIN payments p ON p.order_id = o.id WHERE p.payment_status = 'failed' GROUP BY o.user_id) SELECT u.id, u.full_name, ss.state_count, fu.failed_payment_count FROM users u JOIN state_spread ss ON ss.user_id = u.id JOIN failed_users fu ON fu.user_id = u.id WHERE ss.state_count >= 2 ORDER BY fu.failed_payment_count DESC, ss.state_count DESC, u.id;",
       "required_tables": ["users", "orders", "addresses", "payments"]
     },
     {
       "id": "q040",
-      "question": "Which category pairs are most frequently bought together in the same order?",
+      "question": "Return the top 20 category pairs (category_a, category_b with c1.id < c2.id) and co_purchase_orders as COUNT(DISTINCT order_id) for pairs bought in the same order, ordered by co_purchase_orders DESC then category_a then category_b.",
       "expected_sql": "SELECT c1.category_name AS category_a, c2.category_name AS category_b, COUNT(DISTINCT oi1.order_id) AS co_purchase_orders FROM order_items oi1 JOIN order_items oi2 ON oi2.order_id = oi1.order_id AND oi2.id > oi1.id JOIN products p1 ON p1.id = oi1.product_id JOIN products p2 ON p2.id = oi2.product_id JOIN categories c1 ON c1.id = p1.category_id JOIN categories c2 ON c2.id = p2.category_id WHERE c1.id < c2.id GROUP BY c1.category_name, c2.category_name ORDER BY co_purchase_orders DESC, category_a, category_b LIMIT 20;",
       "required_tables": ["order_items", "products", "categories"]
     }

@@ -89,8 +89,6 @@ func (c *OllamaClient) Generate(model string, prompt string, tools ...ToolDefini
 		resolvedModel,
 		"tools_count",
 		len(tools),
-		"system_prompt",
-		c.SystemPrompt,
 	)
 
 	b, err := json.Marshal(reqBody)
@@ -239,7 +237,6 @@ func (c *OllamaClient) generateRaw(model string, prompt string, format any) (str
 	log.Info("sending LLM generate request",
 		"model", resolvedModel,
 		"prompt", prompt,
-		"system_prompt", c.SystemPrompt,
 	)
 
 	b, err := json.Marshal(reqBody)

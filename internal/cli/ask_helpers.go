@@ -30,6 +30,9 @@ func buildFullTableContext(t db.TableSchema, store db.Store) string {
 	b.WriteString("Columns:\n")
 	for _, col := range t.Columns {
 		line := fmt.Sprintf("  - %s (%s)", col.Name, col.Type)
+		if hint := strings.TrimSpace(col.SemanticHint); hint != "" {
+			line += fmt.Sprintf(" // %s", oneLine(hint))
+		}
 		if col.PrimaryKey {
 			line += " PK"
 		}
@@ -59,6 +62,26 @@ func buildPartialTableContext(t db.TableSchema, store db.Store) string {
 	if t.Intent != "" {
 		b.WriteString(fmt.Sprintf("Intent: %s\n", oneLine(t.Intent)))
 	}
+
+	hints := make([]string, 0, 4)
+	for _, col := range t.Columns {
+		hint := strings.TrimSpace(col.SemanticHint)
+		if hint == "" {
+			continue
+		}
+		hints = append(hints, fmt.Sprintf("  - %s: %s", col.Name, oneLine(hint)))
+		if len(hints) >= 4 {
+			break
+		}
+	}
+	if len(hints) > 0 {
+		b.WriteString("Semantic constraints:\n")
+		for _, line := range hints {
+			b.WriteString(line)
+			b.WriteString("\n")
+		}
+	}
+
 	if len(t.ForeignKeys) > 0 {
 		b.WriteString("Related tables:\n")
 		for _, fk := range t.ForeignKeys {

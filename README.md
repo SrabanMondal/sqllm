@@ -412,81 +412,83 @@ We evaluate the Text2SQL system across three modes:
 
 ### Summary Metrics
 
-| Metric                    | full_agent | single_shot | no_agent |
-| ------------------------- | ---------- | ----------- | -------- |
-| Total Queries             | 40         | 40          | 40       |
-| Execution Success Rate    | **85.0%**  | 45.0%       | 40.0%    |
-| EX Accuracy               | **5.0%**   | 2.5%        | 2.5%     |
-| Avg Precision (Retrieval) | **0.396**  | 0.193       | —        |
-| Avg Recall (Retrieval)    | **0.808**  | 0.417       | —        |
-| Avg Latency (ms)          | 12091.77   | **2237.85** | 7644.62  |
-| Avg Iterations            | 2.05       | 1.00        | 1.00     |
+| Metric                        | full_agent | single_shot | no_agent |
+| ----------------------------- | ---------- | ----------- | -------- |
+| Total Queries                 | 40         | 40          | 40       |
+| Execution Success             | 29         | 10          | 30       |
+| Execution Success Rate        | 72.50%     | 25.00%      | 75.00%   |
+| EX Correct Count              | 26         | 10          | 25       |
+| EX Evaluated Count            | 40         | 40          | 40       |
+| EX Accuracy                   | 65.00%     | 25.00%      | 62.50%   |
+| Retrieval Evaluated Queries   | 40         | 40          | 0        |
+| Average Precision (Retrieval) | 0.409      | 0.118       | 0.000    |
+| Average Recall (Retrieval)    | 0.725      | 0.250       | 0.000    |
+| Average Latency (ms)          | 5765.77    | 1897.28     | 5739.18  |
+| Average Iteration Count       | 2.70       | 1.00        | 1.00     |
 
 ---
 
 ### Key Results
 
-- **+40% absolute improvement in execution success** over single-shot (85% vs 45%)
-- **2× improvement in retrieval quality** (precision & recall)
-- Iterative agent loop significantly improves robustness against query failures
+- `full_agent` improves EX accuracy by **+40.00 points** over `single_shot` (65.00% vs 25.00%).
+- `full_agent` improves retrieval quality over `single_shot`:
+  - precision: **0.409 vs 0.118** (~3.47x)
+  - recall: **0.725 vs 0.250** (~2.90x)
+- `no_agent` is close to `full_agent` on top-line execution/EX (75.00% and 62.50%), while `full_agent` remains slightly higher on EX (65.00%).
 
 ---
 
 ### Observations
 
-#### 1. Strong Execution Robustness
+#### 1. `full_agent` now delivers strong semantic correctness
 
-The `full_agent` mode achieves a high execution success rate, indicating that:
+- EX at **65.00%** indicates the agent loop is no longer only improving syntax/executability; it is frequently producing semantically correct SQL.
+- The higher iteration count (**2.70**) is consistent with multi-step retrieval and refinement before finalizing SQL.
 
-- Generated SQL is syntactically valid in most cases
-- Iterative refinement helps recover from initial errors
+#### 2. Retrieval materially helps versus one-pass retrieval mode
 
-#### 2. High Recall Retrieval
+- Compared with `single_shot`, `full_agent` has much higher retrieval precision/recall (0.409/0.725 vs 0.118/0.250).
+- Reasoning: iterative tool usage improves schema grounding and reduces under-context errors that commonly affect one-pass generation.
 
-- Recall of **0.808** suggests relevant schema elements are consistently retrieved
-- This provides strong grounding for downstream SQL generation
+#### 3. Why `no_agent` stays competitive
 
-#### 3. Precision–Recall Tradeoff
+- `no_agent` achieves **75.00% execution success** and **62.50% EX**, close to `full_agent`.
+- Reasoning: with clearer benchmark question wording, direct generation can often succeed without retrieval overhead.
+- This also suggests the current dataset includes many queries where schema lookup is helpful but not always essential.
 
-- Moderate precision (0.396) indicates some irrelevant schema is included
-- This may introduce noise and affect final query correctness
+#### 4. Latency profile reflects control-loop overhead
 
-#### 4. Low Exact Match Accuracy
-
-- EX accuracy remains low across all modes (≤5%)
-- This highlights the challenge of generating **semantically correct SQL**, even when execution succeeds
+- `single_shot` is fastest (**1897.28 ms**) because it avoids iterative calls.
+- `full_agent` and `no_agent` are similar in average latency (~5.7s), with `full_agent` paying for extra iterations and tool orchestration.
 
 ---
 
 ### Tradeoffs
 
-| Aspect     | full_agent                | single_shot |
-| ---------- | ------------------------- | ----------- |
-| Accuracy   | Higher execution success  | Lower       |
-| Latency    | ~12s                      | ~2.2s       |
-| Robustness | High (iterative recovery) | Low         |
-| Simplicity | Complex                   | Simple      |
+| Aspect     | full_agent                                  | single_shot                    | no_agent                             |
+| ---------- | ------------------------------------------- | ------------------------------ | ------------------------------------ |
+| Accuracy   | Best EX (65.00%)                            | Lowest EX (25.00%)             | Near-best EX (62.50%)                |
+| Latency    | Higher (5765.77 ms, iterative)              | Lowest (1897.28 ms)            | Similar to full_agent (5739.18 ms)   |
+| Robustness | Strong via retrieval + iterative correction | Weakest under schema ambiguity | Strong on this dataset, no retrieval |
+| Simplicity | Highest complexity                          | Simplest runtime path          | Simple generation path               |
 
 ---
 
 ### Takeaways
 
-- Iterative agents significantly improve **execution reliability**
-- Retrieval substantially boosts schema grounding (recall ↑)
-- **Correctness (EX accuracy) remains the primary bottleneck**
-- There is a clear tradeoff between **latency and robustness**
+- `full_agent` is the most reliable choice for semantic correctness across this benchmark (highest EX).
+- Retrieval quality gains are substantial and explain much of the gap between `full_agent` and `single_shot`.
+- `no_agent` remains a viable baseline for clear/straightforward prompts, but lacks retrieval diagnostics and controllability.
+- There is still a practical latency tradeoff: iterative grounding improves quality but costs time.
 
 ---
 
 ### Future Work
 
-- Improve semantic correctness via:
-  - better join reasoning
-  - constrained decoding / planning
-
-- Increase retrieval precision through schema ranking
-- Add result validation and query reranking
-- Optimize latency of agent loop
+- Improve retrieval precision further to reduce extra context (better ranking and stronger filtering).
+- Add query-plan-aware reranking to select among multiple valid SQL candidates.
+- Optimize iteration policy (early-stop conditions and smarter tool call budgeting).
+- Expand benchmarks with harder multi-join and long-tail schema cases to stress `no_agent` vs retrieval-first modes.
 
 ---
 

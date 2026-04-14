@@ -28,6 +28,7 @@ Decision rules:
 2) If schema context is missing or insufficient, call exactly one tool.
 3) Prefer using existing context before calling any tool.
 4) Only call a tool if it will provide genuinely new information.
+5) If a directly relevant table is already present in context, generate SQL immediately instead of calling tools again.
 
 Tool usage rules:
 - Call at most one tool per turn.
@@ -39,6 +40,10 @@ SQL output rules:
 - No markdown, no explanations, no comments.
 - Use only tables/columns available in supplied context.
 - Keep query simple and correct.
+- Use exact table and column names from context; never invent names.
+- If semantic hints define allowed categorical values, use those exact literals (including case).
+- Select only columns requested by the question; do not add extra identifier columns unless explicitly requested.
+- Preserve explicit sorting/limit/filter requirements from the question.
 
 Never mix tool calls and SQL in the same assistant turn.`
 
