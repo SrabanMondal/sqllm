@@ -55,6 +55,7 @@ Generate a concise semantic intent description of a database table.
 
 Rules:
 - Output ONLY 1–2 sentences (max 40 words)
+- Return plain text only; do not wrap the answer in JSON or markdown
 - No examples, no SQL, no formatting
 - No bullet points or explanations
 - Focus on WHAT the table represents and HOW it is used

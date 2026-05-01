@@ -243,30 +243,11 @@ func (c *OpenRouterClient) GenerateIntent(model string, prompt string) (string, 
 	}
 
 	responseText := strings.TrimSpace(*parsed.Choices[0].Message.Content)
-	var payload struct {
-		Intent    *string  `json:"intent"`
-		ConfScore *float64 `json:"conf_score"`
-	}
-
-	if err := json.Unmarshal([]byte(responseText), &payload); err != nil {
+	intent, confidence, err := parseIntentResponse(responseText)
+	if err != nil {
 		return "", 0, fmt.Errorf("LLM intent response parse failed: %w", err)
 	}
-	if payload.Intent == nil || strings.TrimSpace(*payload.Intent) == "" {
-		return "", 0, errors.New("LLM intent response is missing field intent")
-	}
-	if payload.ConfScore == nil {
-		return "", 0, errors.New("LLM intent response is missing field conf_score")
-	}
 
-	confidence := *payload.ConfScore
-	if confidence < 0 {
-		confidence = 0
-	}
-	if confidence > 1 {
-		confidence = 1
-	}
-
-	intent := strings.TrimSpace(*payload.Intent)
 	log.Info("received OpenRouter intent response", "intent_length", len(intent), "confidence", confidence)
 
 	return intent, confidence, nil
