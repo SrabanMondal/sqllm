@@ -11,13 +11,12 @@ import (
 	"strings"
 )
 
-const (
-	openRouterChatCompletionsURL = "https://openrouter.ai/api/v1/chat/completions"
-	openRouterEmbeddingsURL      = "https://openrouter.ai/api/v1/embeddings"
-)
+const openRouterBaseURL = "https://openrouter.ai/api/v1"
 
-// OpenRouterClient implements Client using OpenRouter APIs.
-type OpenRouterClient struct {
+// OpenAICompatClient implements Client against any OpenAI-compatible API
+// (/chat/completions and /embeddings). An empty BaseURL means OpenRouter.
+type OpenAICompatClient struct {
+	BaseURL      string
 	APIKey       string
 	Model        string
 	SystemPrompt string
@@ -25,13 +24,13 @@ type OpenRouterClient struct {
 	Log          *slog.Logger
 }
 
-type openRouterChatRequest struct {
+type openAIChatRequest struct {
 	Model    string           `json:"model"`
 	Messages []chatMessage    `json:"messages"`
 	Tools    []ToolDefinition `json:"tools,omitempty"`
 }
 
-type openRouterChatResponse struct {
+type openAIChatResponse struct {
 	Choices []struct {
 		FinishReason string `json:"finish_reason"`
 		Message      struct {
@@ -49,82 +48,110 @@ type openRouterChatResponse struct {
 	} `json:"choices"`
 }
 
-type openRouterEmbeddingsResponse struct {
+type openAIEmbeddingsResponse struct {
 	Data []struct {
 		Embedding []float32 `json:"embedding"`
 	} `json:"data"`
 }
 
-// Generate executes a non-streaming chat completions request against OpenRouter.
-func (c *OpenRouterClient) Generate(model string, prompt string, tools ...ToolDefinition) (*LLMResponse, error) {
+func (c *OpenAICompatClient) baseURL() string {
+	if strings.TrimSpace(c.BaseURL) == "" {
+		return openRouterBaseURL
+	}
+	return strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
+}
+
+func (c *OpenAICompatClient) resolveModel(model string) (string, error) {
 	if strings.TrimSpace(c.APIKey) == "" {
-		return nil, errors.New("OpenRouter API request failed: APIKey is missing or invalid")
+		return "", errors.New("LLM API request failed: API key is missing")
 	}
-
-	resolvedModel := strings.TrimSpace(model)
-	if resolvedModel == "" {
-		resolvedModel = strings.TrimSpace(c.Model)
+	resolved := strings.TrimSpace(model)
+	if resolved == "" {
+		resolved = strings.TrimSpace(c.Model)
 	}
-	if resolvedModel == "" {
-		return nil, errors.New("OpenRouter API request failed: model is missing or invalid")
+	if resolved == "" {
+		return "", errors.New("LLM API request failed: model is missing")
 	}
+	return resolved, nil
+}
 
-	log := resolveLogger(c.Log)
-	reqBody := openRouterChatRequest{
-		Model: resolvedModel,
-		Messages: []chatMessage{
-			{Role: "system", Content: c.SystemPrompt},
-			{Role: "user", Content: prompt},
-		},
-		Tools: tools,
+// httpError keeps the status code (used by retry classification) plus a
+// short slice of the body for diagnosis.
+func httpError(status int, body []byte) error {
+	text := strings.TrimSpace(string(body))
+	if len(text) > 300 {
+		text = text[:300] + "..."
 	}
+	return fmt.Errorf("LLM API request failed: HTTP %d: %s", status, text)
+}
 
-	log.Info(
-		"sending OpenRouter chat request",
-		"model",
-		resolvedModel,
-		"tools_count",
-		len(tools),
-	)
-
-	b, err := json.Marshal(reqBody)
+// post sends a JSON body to path and returns the response body of a 200 reply.
+func (c *OpenAICompatClient) post(path string, payload any, log *slog.Logger) ([]byte, error) {
+	b, err := json.Marshal(payload)
 	if err != nil {
-		return nil, fmt.Errorf("OpenRouter API request failed: %w", err)
+		return nil, fmt.Errorf("LLM API request failed: %w", err)
 	}
 
-	req, err := http.NewRequest("POST", openRouterChatCompletionsURL, bytes.NewReader(b))
+	req, err := http.NewRequest("POST", c.baseURL()+path, bytes.NewReader(b))
 	if err != nil {
-		return nil, fmt.Errorf("OpenRouter API request failed: %w", err)
+		return nil, fmt.Errorf("LLM API request failed: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := resolveHTTPClient(c.HTTPClient).Do(req)
 	if err != nil {
-		log.Error("OpenRouter API request failed (network error)", "error", err)
-		return nil, fmt.Errorf("OpenRouter API request failed: network error: %w", err)
+		log.Error("LLM API request failed (network error)", "path", path, "error", err)
+		return nil, fmt.Errorf("LLM API request failed: network error: %w", err)
 	}
 	defer resp.Body.Close()
 
 	bodyText, err := io.ReadAll(resp.Body)
 	if err != nil {
-		log.Error("OpenRouter API request failed (read body)", "error", err)
-		return nil, fmt.Errorf("OpenRouter API request failed: %w", err)
+		log.Error("LLM API request failed (read body)", "path", path, "error", err)
+		return nil, fmt.Errorf("LLM API request failed: %w", err)
+	}
+
+	if routed := resp.Header.Get("x-routed-via"); routed != "" {
+		log.Info("LLM request routed", "via", routed)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		log.Error("OpenRouter API request failed (non-200)", "status", resp.StatusCode, "body", string(bodyText))
-		return nil, fmt.Errorf("OpenRouter API request failed: HTTP %d", resp.StatusCode)
+		log.Error("LLM API request failed (non-200)", "path", path, "status", resp.StatusCode, "body", string(bodyText))
+		return nil, httpError(resp.StatusCode, bodyText)
+	}
+	return bodyText, nil
+}
+
+// Generate executes a non-streaming chat completions request.
+func (c *OpenAICompatClient) Generate(model string, prompt string, tools ...ToolDefinition) (*LLMResponse, error) {
+	resolvedModel, err := c.resolveModel(model)
+	if err != nil {
+		return nil, err
 	}
 
-	var parsed openRouterChatResponse
+	log := resolveLogger(c.Log)
+	log.Info("sending chat request", "base_url", c.baseURL(), "model", resolvedModel, "tools_count", len(tools))
+
+	bodyText, err := c.post("/chat/completions", openAIChatRequest{
+		Model: resolvedModel,
+		Messages: []chatMessage{
+			{Role: "system", Content: c.SystemPrompt},
+			{Role: "user", Content: prompt},
+		},
+		Tools: tools,
+	}, log)
+	if err != nil {
+		return nil, err
+	}
+
+	var parsed openAIChatResponse
 	if err := json.Unmarshal(bodyText, &parsed); err != nil {
-		log.Error("OpenRouter API request failed (json parse)", "error", err, "body", string(bodyText))
-		return nil, fmt.Errorf("OpenRouter API request failed: invalid JSON response: %w", err)
+		log.Error("LLM API request failed (json parse)", "error", err, "body", string(bodyText))
+		return nil, fmt.Errorf("LLM API request failed: invalid JSON response: %w", err)
 	}
-
 	if len(parsed.Choices) == 0 {
-		return nil, fmt.Errorf("OpenRouter API request failed: empty choices")
+		return nil, fmt.Errorf("LLM API request failed: empty choices")
 	}
 
 	choice := parsed.Choices[0]
@@ -139,183 +166,94 @@ func (c *OpenRouterClient) Generate(model string, prompt string, tools ...ToolDe
 		if toolCall.Function.Name == "" {
 			return nil, fmt.Errorf("invalid tool call: missing function name")
 		}
-
 		args, err := decodeToolArguments(toolCall.Function.Arguments)
 		if err != nil {
 			return nil, fmt.Errorf("invalid tool arguments for %q: %w", toolCall.Function.Name, err)
 		}
-
 		result.ToolCalls = append(result.ToolCalls, ToolCall{
 			Name:      toolCall.Function.Name,
 			Arguments: args,
 		})
 	}
 
-	log.Info(
-		"received OpenRouter chat response",
-		"content_length",
-		len(strings.TrimSpace(result.Content)),
-		"tool_calls",
-		len(result.ToolCalls),
-	)
-
+	log.Info("received chat response", "content_length", len(result.Content), "tool_calls", len(result.ToolCalls))
 	return result, nil
 }
 
 // GenerateWithRetry wraps Generate with provider-aware transient retry and backoff.
-func (c *OpenRouterClient) GenerateWithRetry(model string, prompt string, tools ...ToolDefinition) (*LLMResponse, error) {
-	return generateWithRetry("openrouter", c.Log, func() (*LLMResponse, error) {
+func (c *OpenAICompatClient) GenerateWithRetry(model string, prompt string, tools ...ToolDefinition) (*LLMResponse, error) {
+	return generateWithRetry("openai-compatible", c.Log, func() (*LLMResponse, error) {
 		return c.Generate(model, prompt, tools...)
 	})
 }
 
 // GenerateIntent requests a strict JSON payload with intent text and confidence score.
-func (c *OpenRouterClient) GenerateIntent(model string, prompt string) (string, float64, error) {
-	if strings.TrimSpace(c.APIKey) == "" {
-		return "", 0, errors.New("OpenRouter API request failed: APIKey is missing or invalid")
-	}
-
-	resolvedModel := strings.TrimSpace(model)
-	if resolvedModel == "" {
-		resolvedModel = strings.TrimSpace(c.Model)
-	}
-	if resolvedModel == "" {
-		return "", 0, errors.New("OpenRouter API request failed: model is missing or invalid")
+func (c *OpenAICompatClient) GenerateIntent(model string, prompt string) (string, float64, error) {
+	resolvedModel, err := c.resolveModel(model)
+	if err != nil {
+		return "", 0, err
 	}
 
 	log := resolveLogger(c.Log)
-	reqBody := openRouterChatRequest{
+	log.Info("sending intent request", "base_url", c.baseURL(), "model", resolvedModel)
+
+	bodyText, err := c.post("/chat/completions", openAIChatRequest{
 		Model: resolvedModel,
 		Messages: []chatMessage{
 			{Role: "system", Content: IntentSystemPrompt},
 			{Role: "user", Content: prompt},
 		},
-	}
-
-	log.Info(
-		"sending OpenRouter intent request",
-		"model",
-		resolvedModel,
-	)
-
-	b, err := json.Marshal(reqBody)
+	}, log)
 	if err != nil {
-		return "", 0, fmt.Errorf("OpenRouter API request failed: %w", err)
+		return "", 0, err
 	}
 
-	req, err := http.NewRequest("POST", openRouterChatCompletionsURL, bytes.NewReader(b))
-	if err != nil {
-		return "", 0, fmt.Errorf("OpenRouter API request failed: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := resolveHTTPClient(c.HTTPClient).Do(req)
-	if err != nil {
-		log.Error("OpenRouter intent request failed (network error)", "error", err)
-		return "", 0, fmt.Errorf("OpenRouter API request failed: network error: %w", err)
-	}
-	defer resp.Body.Close()
-
-	bodyText, err := io.ReadAll(resp.Body)
-	if err != nil {
-		log.Error("OpenRouter intent request failed (read body)", "error", err)
-		return "", 0, fmt.Errorf("OpenRouter API request failed: %w", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		log.Error("OpenRouter intent request failed (non-200)", "status", resp.StatusCode, "body", string(bodyText))
-		return "", 0, fmt.Errorf("OpenRouter API request failed: HTTP %d", resp.StatusCode)
-	}
-
-	var parsed openRouterChatResponse
+	var parsed openAIChatResponse
 	if err := json.Unmarshal(bodyText, &parsed); err != nil {
-		log.Error("OpenRouter intent request failed (json parse)", "error", err, "body", string(bodyText))
-		return "", 0, fmt.Errorf("OpenRouter API request failed: invalid JSON response: %w", err)
+		log.Error("intent request failed (json parse)", "error", err, "body", string(bodyText))
+		return "", 0, fmt.Errorf("LLM API request failed: invalid JSON response: %w", err)
 	}
-
 	if len(parsed.Choices) == 0 {
-		return "", 0, fmt.Errorf("OpenRouter API request failed: empty choices")
+		return "", 0, fmt.Errorf("LLM API request failed: empty choices")
 	}
-
 	if parsed.Choices[0].Message.Content == nil || strings.TrimSpace(*parsed.Choices[0].Message.Content) == "" {
 		return "", 0, errors.New("LLM intent response is missing content")
 	}
 
-	responseText := strings.TrimSpace(*parsed.Choices[0].Message.Content)
-	intent, confidence, err := parseIntentResponse(responseText)
+	intent, confidence, err := parseIntentResponse(strings.TrimSpace(*parsed.Choices[0].Message.Content))
 	if err != nil {
 		return "", 0, fmt.Errorf("LLM intent response parse failed: %w", err)
 	}
 
-	log.Info("received OpenRouter intent response", "intent_length", len(intent), "confidence", confidence)
-
+	log.Info("received intent response", "intent_length", len(intent), "confidence", confidence)
 	return intent, confidence, nil
 }
 
-// Embed executes an embedding request against OpenRouter /api/v1/embeddings.
-func (c *OpenRouterClient) Embed(model string, input string) ([]float32, error) {
-	if strings.TrimSpace(c.APIKey) == "" {
-		return nil, errors.New("OpenRouter API request failed: APIKey is missing or invalid")
-	}
-
-	resolvedModel := strings.TrimSpace(model)
-	if resolvedModel == "" {
-		resolvedModel = strings.TrimSpace(c.Model)
-	}
-	if resolvedModel == "" {
-		return nil, errors.New("OpenRouter API request failed: model is missing or invalid")
+// Embed executes an embedding request against /embeddings.
+func (c *OpenAICompatClient) Embed(model string, input string) ([]float32, error) {
+	resolvedModel, err := c.resolveModel(model)
+	if err != nil {
+		return nil, err
 	}
 
 	log := resolveLogger(c.Log)
-	reqBody := embeddingRequest{
-		Model: resolvedModel,
-		Input: input,
-	}
+	log.Info("sending embedding request", "base_url", c.baseURL(), "model", resolvedModel)
 
-	log.Info("sending OpenRouter embedding request", "model", resolvedModel)
-
-	b, err := json.Marshal(reqBody)
+	bodyText, err := c.post("/embeddings", embeddingRequest{Model: resolvedModel, Input: input}, log)
 	if err != nil {
-		return nil, fmt.Errorf("OpenRouter API request failed: %w", err)
+		return nil, err
 	}
 
-	req, err := http.NewRequest("POST", openRouterEmbeddingsURL, bytes.NewReader(b))
-	if err != nil {
-		return nil, fmt.Errorf("OpenRouter API request failed: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := resolveHTTPClient(c.HTTPClient).Do(req)
-	if err != nil {
-		log.Error("OpenRouter embedding request failed (network error)", "error", err)
-		return nil, fmt.Errorf("OpenRouter API request failed: network error: %w", err)
-	}
-	defer resp.Body.Close()
-
-	bodyText, err := io.ReadAll(resp.Body)
-	if err != nil {
-		log.Error("OpenRouter embedding request failed (read body)", "error", err)
-		return nil, fmt.Errorf("OpenRouter API request failed: %w", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		log.Error("OpenRouter embedding request failed (non-200)", "status", resp.StatusCode, "body", string(bodyText))
-		return nil, fmt.Errorf("OpenRouter API request failed: HTTP %d", resp.StatusCode)
-	}
-
-	var parsed openRouterEmbeddingsResponse
+	var parsed openAIEmbeddingsResponse
 	if err := json.Unmarshal(bodyText, &parsed); err != nil {
-		log.Error("OpenRouter embedding request failed (json parse)", "error", err, "body", string(bodyText))
-		return nil, fmt.Errorf("OpenRouter API request failed: invalid JSON response: %w", err)
+		log.Error("embedding request failed (json parse)", "error", err, "body", string(bodyText))
+		return nil, fmt.Errorf("LLM API request failed: invalid JSON response: %w", err)
 	}
-
 	if len(parsed.Data) == 0 || len(parsed.Data[0].Embedding) == 0 {
 		return nil, fmt.Errorf("empty embedding returned")
 	}
 
 	embedding := parsed.Data[0].Embedding
-	log.Info("received OpenRouter embedding response", "dimensions", len(embedding))
+	log.Info("received embedding response", "dimensions", len(embedding))
 	return embedding, nil
 }

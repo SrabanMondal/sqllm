@@ -29,6 +29,22 @@ type OpenRouterProfile struct {
 	APIKey string `yaml:"api_key" json:"api_key"`
 }
 
+// OpenAIProfile configures any OpenAI-compatible chat endpoint (for example a
+// local router). The API key is never stored in the profile: it is read from
+// the environment variable named by APIKeyEnv (default SQLLM_API_KEY), which
+// may come from a .env file.
+type OpenAIProfile struct {
+	BaseURL   string `yaml:"base_url" json:"base_url"`
+	APIKeyEnv string `yaml:"api_key_env,omitempty" json:"api_key_env,omitempty"`
+}
+
+// EmbeddingProfile optionally sends embeddings to a different provider than
+// chat. An empty Provider means "same as the chat provider".
+type EmbeddingProfile struct {
+	Provider string `yaml:"provider,omitempty" json:"provider,omitempty"`
+	BaseURL  string `yaml:"base_url,omitempty" json:"base_url,omitempty"`
+}
+
 // Profile holds database-bound configuration.
 type Profile struct {
 	Name        string            `yaml:"name" json:"name"`
@@ -36,6 +52,8 @@ type Profile struct {
 	Provider    string            `yaml:"provider" json:"provider"`
 	Ollama      OllamaProfile     `yaml:"ollama" json:"ollama"`
 	OpenRouter  OpenRouterProfile `yaml:"openrouter" json:"openrouter"`
+	OpenAI      OpenAIProfile     `yaml:"openai,omitempty" json:"openai,omitempty"`
+	Embedding   EmbeddingProfile  `yaml:"embedding,omitempty" json:"embedding,omitempty"`
 	Models      Models            `yaml:"models" json:"models"`
 }
 

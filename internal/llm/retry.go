@@ -88,6 +88,12 @@ func isTransientLLMError(err error) bool {
 
 	msg := strings.ToLower(err.Error())
 
+	// Router replies that no configured provider serves the model, or that
+	// the model id is unknown: retrying cannot help.
+	if strings.Contains(msg, "no candidate model") || strings.Contains(msg, "not in the catalog") {
+		return false
+	}
+
 	if strings.Contains(msg, "http 429") {
 		return true
 	}

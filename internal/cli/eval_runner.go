@@ -415,31 +415,14 @@ func prepareEvalMetadataStore(rt *runtimecfg.Runtime, log *slog.Logger) (db.Stor
 }
 
 func buildEvalLLMClients(rt *runtimecfg.Runtime, log *slog.Logger) (llm.Client, llm.Client, error) {
-	provider := llm.Provider(rt.Provider)
 	httpClient := &http.Client{Timeout: 120 * time.Second}
 
-	askClient, err := llm.NewClient(llm.Config{
-		Provider:     provider,
-		BaseURL:      rt.OllamaBaseURL,
-		APIKey:       rt.OpenRouterKey,
-		Model:        rt.Models.SQL,
-		SystemPrompt: llm.AskSystemPrompt,
-		HTTPClient:   httpClient,
-		Log:          log,
-	})
+	askClient, err := llm.NewClient(rt.ClientConfig(rt.Models.SQL, llm.AskSystemPrompt, httpClient, log))
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to initialize eval ask client: %w", err)
 	}
 
-	repairClient, err := llm.NewClient(llm.Config{
-		Provider:     provider,
-		BaseURL:      rt.OllamaBaseURL,
-		APIKey:       rt.OpenRouterKey,
-		Model:        rt.Models.SQL,
-		SystemPrompt: llm.RepairSystemPrompt,
-		HTTPClient:   httpClient,
-		Log:          log,
-	})
+	repairClient, err := llm.NewClient(rt.ClientConfig(rt.Models.SQL, llm.RepairSystemPrompt, httpClient, log))
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to initialize eval repair client: %w", err)
 	}

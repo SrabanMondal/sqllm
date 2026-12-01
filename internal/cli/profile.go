@@ -108,6 +108,13 @@ func newProfileCurrentCommand() *cobra.Command {
 					fmt.Println("OpenRouter Key : [set]")
 				}
 			}
+			if rt.Provider == "openai" {
+				fmt.Printf("OpenAI URL     : %s\n", rt.OpenAIBaseURL)
+				fmt.Printf("API Key        : [set from %s]\n", rt.OpenAIKeySource)
+			}
+			if rt.EmbeddingProvider != "" {
+				fmt.Printf("Embeddings     : %s at %s\n", rt.EmbeddingProvider, rt.EmbeddingBaseURL)
+			}
 
 			return nil
 		},

@@ -1,6 +1,9 @@
 *.md
 !README.md
-sqllm
+# the built binary at the repo root (not cmd/sqllm, which holds main.go)
+/sqllm
 *.exe
 .vscode
 *.db
+# secrets
+.env

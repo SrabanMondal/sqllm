@@ -12,6 +12,8 @@ type Provider string
 const (
 	ProviderOllama     Provider = "ollama"
 	ProviderOpenRouter Provider = "openrouter"
+	// ProviderOpenAI is any OpenAI-compatible endpoint, such as a local router.
+	ProviderOpenAI Provider = "openai"
 )
 
 // Config defines provider-agnostic client construction options.
@@ -23,39 +25,77 @@ type Config struct {
 	SystemPrompt string
 	HTTPClient   *http.Client
 	Log          *slog.Logger
+
+	// Optional: send Embed calls to a different provider (for example local
+	// Ollama) while chat goes to Provider. Empty means same as Provider.
+	EmbeddingProvider Provider
+	EmbeddingBaseURL  string
 }
 
 // NewClient builds a provider-specific client that satisfies the shared Client interface.
 func NewClient(cfg Config) (Client, error) {
-	provider := Provider(strings.TrimSpace(string(cfg.Provider)))
+	chat, err := newSingleClient(cfg.Provider, cfg.BaseURL, cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	embedProvider := Provider(strings.TrimSpace(string(cfg.EmbeddingProvider)))
+	if embedProvider == "" || embedProvider == cfg.Provider {
+		return chat, nil
+	}
+
+	embedder, err := newSingleClient(embedProvider, cfg.EmbeddingBaseURL, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("embedding client: %w", err)
+	}
+	return &splitClient{Client: chat, embedder: embedder}, nil
+}
+
+func newSingleClient(provider Provider, baseURL string, cfg Config) (Client, error) {
+	provider = Provider(strings.TrimSpace(string(provider)))
 	switch provider {
 	case ProviderOllama:
-		if strings.TrimSpace(cfg.BaseURL) == "" {
+		if strings.TrimSpace(baseURL) == "" {
 			return nil, fmt.Errorf("invalid LLM config: base URL is required for provider %q", ProviderOllama)
 		}
 		return &OllamaClient{
-			BaseURL:      cfg.BaseURL,
+			BaseURL:      baseURL,
 			Model:        cfg.Model,
 			SystemPrompt: cfg.SystemPrompt,
 			HTTPClient:   cfg.HTTPClient,
 			Log:          cfg.Log,
 		}, nil
 
-	case ProviderOpenRouter:
+	case ProviderOpenRouter, ProviderOpenAI:
 		if strings.TrimSpace(cfg.APIKey) == "" {
-			return nil, fmt.Errorf("invalid LLM config: API key is required for provider %q", ProviderOpenRouter)
+			return nil, fmt.Errorf("invalid LLM config: API key is required for provider %q", provider)
 		}
-		if strings.TrimSpace(cfg.Model) == "" {
-			return nil, fmt.Errorf("invalid LLM config: model is required for provider %q", ProviderOpenRouter)
+		if provider == ProviderOpenAI && strings.TrimSpace(baseURL) == "" {
+			return nil, fmt.Errorf("invalid LLM config: base URL is required for provider %q", provider)
 		}
-		return &OpenRouterClient{
+		if provider == ProviderOpenRouter {
+			baseURL = "" // OpenRouter's fixed endpoint
+		}
+		return &OpenAICompatClient{
+			BaseURL:      baseURL,
 			APIKey:       cfg.APIKey,
 			Model:        cfg.Model,
 			SystemPrompt: cfg.SystemPrompt,
 			HTTPClient:   cfg.HTTPClient,
 			Log:          cfg.Log,
 		}, nil
+
 	default:
-		return nil, fmt.Errorf("invalid LLM config: unsupported provider %q", cfg.Provider)
+		return nil, fmt.Errorf("invalid LLM config: unsupported provider %q", provider)
 	}
+}
+
+// splitClient sends chat calls to one client and Embed calls to another.
+type splitClient struct {
+	Client
+	embedder Client
+}
+
+func (s *splitClient) Embed(model string, input string) ([]float32, error) {
+	return s.embedder.Embed(model, input)
 }

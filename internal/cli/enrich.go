@@ -33,16 +33,7 @@ func newEnrichCommand() *cobra.Command {
 			log := logger.New(true)
 			log.Info("starting enrichment pipeline")
 
-			provider := llm.Provider(rt.Provider)
-			llmClient, err := llm.NewClient(llm.Config{
-				Provider:     provider,
-				BaseURL:      rt.OllamaBaseURL,
-				APIKey:       rt.OpenRouterKey,
-				Model:        rt.Models.Intent,
-				SystemPrompt: llm.IntentSystemPrompt,
-				HTTPClient:   &http.Client{Timeout: 180 * time.Second},
-				Log:          log,
-			})
+			llmClient, err := llm.NewClient(rt.ClientConfig(rt.Models.Intent, llm.IntentSystemPrompt, &http.Client{Timeout: 180 * time.Second}, log))
 			if err != nil {
 				return fmt.Errorf("failed to initialize LLM client: %w", err)
 			}

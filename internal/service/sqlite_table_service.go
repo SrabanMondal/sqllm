@@ -141,14 +141,7 @@ func (s *sqliteTableService) UpdateTableMetadata(update TableMetadataUpdate) err
 			return fmt.Errorf("failed to resolve runtime from active profile: %w", err)
 		}
 
-		embedClient, err := llm.NewClient(llm.Config{
-			Provider:   llm.Provider(rt.Provider),
-			BaseURL:    rt.OllamaBaseURL,
-			APIKey:     rt.OpenRouterKey,
-			Model:      rt.Models.SQL,
-			HTTPClient: &http.Client{Timeout: 180 * time.Second},
-			Log:        s.log,
-		})
+		embedClient, err := llm.NewClient(rt.ClientConfig(rt.Models.SQL, "", &http.Client{Timeout: 180 * time.Second}, s.log))
 		if err != nil {
 			return fmt.Errorf("failed to initialize embedding client: %w", err)
 		}

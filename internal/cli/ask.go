@@ -50,31 +50,14 @@ func newAskCommand() *cobra.Command {
 
 			store := db.NewSQLiteStore(storeDB, log)
 
-			provider := llm.Provider(rt.Provider)
 			httpClient := &http.Client{Timeout: 120 * time.Second}
 
-			llmClient, err := llm.NewClient(llm.Config{
-				Provider:     provider,
-				BaseURL:      rt.OllamaBaseURL,
-				APIKey:       rt.OpenRouterKey,
-				Model:        rt.Models.SQL,
-				SystemPrompt: llm.AskSystemPrompt,
-				HTTPClient:   httpClient,
-				Log:          log,
-			})
+			llmClient, err := llm.NewClient(rt.ClientConfig(rt.Models.SQL, llm.AskSystemPrompt, httpClient, log))
 			if err != nil {
 				return err
 			}
 
-			repairClient, err := llm.NewClient(llm.Config{
-				Provider:     provider,
-				BaseURL:      rt.OllamaBaseURL,
-				APIKey:       rt.OpenRouterKey,
-				Model:        rt.Models.SQL,
-				SystemPrompt: llm.RepairSystemPrompt,
-				HTTPClient:   httpClient,
-				Log:          log,
-			})
+			repairClient, err := llm.NewClient(rt.ClientConfig(rt.Models.SQL, llm.RepairSystemPrompt, httpClient, log))
 			if err != nil {
 				return fmt.Errorf("failed to initialize repair LLM client: %w", err)
 			}

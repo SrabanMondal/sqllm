@@ -59,7 +59,38 @@ func promptProfileSetup(existing *config.Profile) (*config.Profile, error) {
 	}
 	profile.Provider = provider
 
-	if provider == "ollama" {
+	if provider == "openai" {
+		baseURLDefault := strings.TrimSpace(profile.OpenAI.BaseURL)
+		if baseURLDefault == "" {
+			baseURLDefault = "http://127.0.0.1:31415/v1"
+		}
+		baseURL, err := promptRequired("OpenAI-compatible base URL", baseURLDefault)
+		if err != nil {
+			return nil, err
+		}
+		keyEnvDefault := strings.TrimSpace(profile.OpenAI.APIKeyEnv)
+		if keyEnvDefault == "" {
+			keyEnvDefault = "SQLLM_API_KEY"
+		}
+		keyEnv, err := promptRequired("Env var holding the API key (.env is read)", keyEnvDefault)
+		if err != nil {
+			return nil, err
+		}
+		profile.OpenAI.BaseURL = baseURL
+		profile.OpenAI.APIKeyEnv = keyEnv
+		profile.OpenRouter.APIKey = ""
+
+		embedBaseDefault := strings.TrimSpace(profile.Embedding.BaseURL)
+		if embedBaseDefault == "" {
+			embedBaseDefault = "http://localhost:11434"
+		}
+		embedBase, err := promptRequired("Ollama base URL for embeddings", embedBaseDefault)
+		if err != nil {
+			return nil, err
+		}
+		profile.Embedding.Provider = "ollama"
+		profile.Embedding.BaseURL = embedBase
+	} else if provider == "ollama" {
 		baseURLDefault := strings.TrimSpace(profile.Ollama.BaseURL)
 		if baseURLDefault == "" {
 			baseURLDefault = "http://localhost:11434"
@@ -107,9 +138,12 @@ func detectProfileDBType(databaseURL string) string {
 }
 
 func promptProvider(current string) (string, error) {
-	providers := []string{"ollama", "openrouter"}
-	if strings.EqualFold(strings.TrimSpace(current), "openrouter") {
-		providers = []string{"openrouter", "ollama"}
+	providers := []string{"openai", "ollama", "openrouter"}
+	switch strings.ToLower(strings.TrimSpace(current)) {
+	case "ollama":
+		providers = []string{"ollama", "openai", "openrouter"}
+	case "openrouter":
+		providers = []string{"openrouter", "openai", "ollama"}
 	}
 
 	prompt := promptui.Select{
