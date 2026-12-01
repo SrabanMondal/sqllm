@@ -1,0 +1,21 @@
+# Run records
+
+One markdown file per evaluation run: what was run, on which code, with which model and
+settings, the results, and what they mean. Raw per-case results (JSONL, one line per
+question and mode) are kept in [`data/`](data/) so every number here can be recomputed.
+
+Benchmark: [BIRD Mini-Dev](https://github.com/bird-bench/mini_dev), SQLite version
+(CC BY-SA 4.0). Scoring is BIRD's execution accuracy: the set of rows returned by the
+predicted SQL must equal the set returned by the gold SQL. "Errored" cases (the LLM
+provider failed) are excluded from accuracy and counted separately.
+
+| Date | Record | Model | Questions | full_agent | full_schema |
+|---|---|---|---|---|---|
+| 2026-12-01 | [BIRD-60 baseline](2026-12-01-bird60-nemotron-baseline.md) | nemotron-3-ultra-550b (free router) | 60 | 20.0% | 41.7% |
+
+## How to add a record
+
+1. Run `sqllm bird-eval ... --out <file>.jsonl` on a committed code version.
+2. Copy the JSONL to `records/data/<date>-<name>.jsonl`.
+3. Write `records/<date>-<name>.md` with: code commit, command, model and settings,
+   results table, failure breakdown, and conclusions. Add a row to the table above.
