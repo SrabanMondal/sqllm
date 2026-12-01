@@ -18,7 +18,9 @@ import (
 
 const maxQueryResultRows = 100
 
-var forbiddenSQLKeywordRe = regexp.MustCompile(`\b(insert|update|delete|drop|truncate|alter|create|replace)\b`)
+// Statement keywords that write or change the database. REPLACE is only
+// forbidden as "REPLACE INTO": REPLACE() is also a read-only string function.
+var forbiddenSQLKeywordRe = regexp.MustCompile(`\b(insert|update|delete|drop|truncate|alter|create|attach|detach|pragma|vacuum|reindex|replace\s+into)\b`)
 
 func newAskCommand() *cobra.Command {
 	var runFlag bool
@@ -118,21 +120,76 @@ func detectDBType(databaseURL string) string {
 	return "sqlite"
 }
 
+// isSafeQuery accepts a single read-only query: SELECT or WITH ... SELECT
+// (optionally inside parentheses), with no write or schema statement anywhere.
+// Keywords are matched on the SQL with string literals, quoted identifiers and
+// comments blanked out, so a column named "Update" or the REPLACE() function
+// do not trip it. This is a guard, not a parser: run generated SQL on a
+// read-only connection as well.
 func isSafeQuery(query string) error {
-	normalized := strings.ToLower(strings.TrimSpace(query))
-	if normalized == "" {
-		return fmt.Errorf("unsafe query detected: only SELECT queries are allowed with --run")
+	code := strings.ToLower(strings.TrimSpace(stripSQLLiteralsAndComments(query)))
+	code = strings.TrimSpace(strings.TrimSuffix(code, ";"))
+	if code == "" {
+		return fmt.Errorf("unsafe query detected: empty query")
+	}
+	if strings.Contains(code, ";") {
+		return fmt.Errorf("unsafe query detected: only a single statement is allowed")
 	}
 
-	if !strings.HasPrefix(normalized, "select") {
-		return fmt.Errorf("unsafe query detected: only SELECT queries are allowed with --run")
+	first := strings.TrimLeft(code, "( \t\r\n")
+	if !strings.HasPrefix(first, "select") && !strings.HasPrefix(first, "with") {
+		return fmt.Errorf("unsafe query detected: only SELECT or WITH ... SELECT queries are allowed")
 	}
 
-	if forbiddenSQLKeywordRe.MatchString(normalized) {
-		return fmt.Errorf("unsafe query detected: only SELECT queries are allowed with --run")
+	if m := forbiddenSQLKeywordRe.FindString(code); m != "" {
+		return fmt.Errorf("unsafe query detected: %q is not allowed in a read-only query", strings.Join(strings.Fields(m), " "))
 	}
-
 	return nil
+}
+
+// stripSQLLiteralsAndComments replaces string literals ('...'), quoted
+// identifiers ("...", `...`, [...]) and comments with spaces.
+func stripSQLLiteralsAndComments(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '-' && i+1 < len(s) && s[i+1] == '-':
+			for i < len(s) && s[i] != '\n' {
+				i++
+			}
+			b.WriteByte(' ')
+		case c == '/' && i+1 < len(s) && s[i+1] == '*':
+			i += 2
+			for i+1 < len(s) && !(s[i] == '*' && s[i+1] == '/') {
+				i++
+			}
+			i++
+			b.WriteByte(' ')
+		case c == '\'' || c == '"' || c == '`' || c == '[':
+			closer := c
+			if c == '[' {
+				closer = ']'
+			}
+			i++
+			for i < len(s) {
+				if s[i] == closer {
+					// a doubled quote ('' or "") is an escaped quote, not the end
+					if closer != ']' && i+1 < len(s) && s[i+1] == closer {
+						i += 2
+						continue
+					}
+					break
+				}
+				i++
+			}
+			b.WriteByte(' ')
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 func runExplain(db *sql.DB, dbType string, query string) error {

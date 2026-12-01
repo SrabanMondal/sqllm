@@ -74,6 +74,7 @@ type birdEvalOptions struct {
 	QueryTimeout  time.Duration
 	IDs           []int
 	Profile       string
+	Redo          bool
 	Batch         bool
 	BudgetUSD     float64
 	LedgerPath    string
@@ -125,6 +126,7 @@ excluded from accuracy instead of being counted as wrong answers.`,
 	cmd.Flags().DurationVar(&opts.QueryTimeout, "query-timeout", 60*time.Second, "Timeout for running each gold or predicted query")
 	cmd.Flags().IntSliceVar(&opts.IDs, "ids", nil, "Only these question_ids (overrides --sample)")
 	cmd.Flags().StringVar(&opts.Profile, "profile", "", "Profile to use instead of the active one")
+	cmd.Flags().BoolVar(&opts.Redo, "redo", false, "Run selected cases again even if already in --out (the newest result wins in the summary)")
 	cmd.Flags().BoolVar(&opts.Batch, "batch", true, "Send full_schema questions as one Message Batch (half price) when the provider supports it")
 	cmd.Flags().Float64Var(&opts.BudgetUSD, "budget-usd", 5, "Stop before total spend in the ledger passes this many dollars (0 = no limit)")
 	cmd.Flags().StringVar(&opts.LedgerPath, "ledger", "", "Spend ledger shared by all runs (default: spend-ledger.jsonl next to --out)")
@@ -185,8 +187,10 @@ func runBirdEval(opts birdEvalOptions) error {
 		return err
 	}
 	doneKeys := map[string]bool{}
-	for _, r := range done {
-		doneKeys[r.key()] = true
+	if !opts.Redo {
+		for _, r := range done {
+			doneKeys[r.key()] = true
+		}
 	}
 
 	out, err := os.OpenFile(opts.OutPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
