@@ -13,8 +13,6 @@ import (
 
 	"github.com/SrabanMondal/text2sql/internal/config"
 	"github.com/SrabanMondal/text2sql/internal/db"
-
-	_ "github.com/mattn/go-sqlite3"
 )
 
 type scanEnv struct {

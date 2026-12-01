@@ -12,8 +12,6 @@ import (
 	"github.com/SrabanMondal/text2sql/internal/db"
 	"github.com/SrabanMondal/text2sql/internal/llm"
 	runtimecfg "github.com/SrabanMondal/text2sql/internal/runtime"
-
-	_ "github.com/mattn/go-sqlite3"
 )
 
 type sqliteTableService struct {

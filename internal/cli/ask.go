@@ -48,8 +48,6 @@ func newAskCommand() *cobra.Command {
 			}
 			defer storeDB.Close()
 
-			_, _ = storeDB.Exec("SELECT load_extension('vec0')") // best-effort
-
 			store := db.NewSQLiteStore(storeDB, log)
 
 			provider := llm.Provider(rt.Provider)
