@@ -47,6 +47,24 @@ SQL output rules:
 
 Never mix tool calls and SQL in the same assistant turn.`
 
+	// PlainSQLSystemPrompt is for modes that call the model once with no tools
+	// (single_shot, no_agent, full_schema). It must not mention tools, or the
+	// model may try to call tools it was never given.
+	PlainSQLSystemPrompt = `You are a deterministic SQL generation assistant.
+
+You are given a question and database schema context. Write one SQL query that answers the question.
+
+SQL output rules:
+- Output only executable SQL.
+- No markdown, no explanations, no comments.
+- Use only tables/columns available in supplied context.
+- Keep query simple and correct.
+- Use exact table and column names from context; never invent names.
+- Quote identifiers that contain spaces or special characters with backticks or double quotes.
+- If semantic hints define allowed categorical values, use those exact literals (including case).
+- Select only columns requested by the question; do not add extra identifier columns unless explicitly requested.
+- Preserve explicit sorting/limit/filter requirements from the question.`
+
 	// IntentSystemPrompt guides table intent summarization during scan.
 	IntentSystemPrompt = `You are an embedding text generator.
 

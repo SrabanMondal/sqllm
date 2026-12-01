@@ -31,6 +31,10 @@ type Runtime struct {
 	OpenAIKey       string
 	OpenAIKeySource string // name of the env var the key came from
 
+	AnthropicKey       string
+	AnthropicKeySource string
+	AnthropicEffort    string
+
 	EmbeddingProvider string // empty = same as Provider
 	EmbeddingBaseURL  string
 }
@@ -49,7 +53,7 @@ func ResolveRuntime(p *config.Profile) (*Runtime, error) {
 
 	provider := strings.ToLower(strings.TrimSpace(p.Provider))
 	switch provider {
-	case "ollama", "openrouter", "openai":
+	case "ollama", "openrouter", "openai", "anthropic":
 	default:
 		return nil, fmt.Errorf("profile %q has unsupported provider %q", name, p.Provider)
 	}
@@ -102,6 +106,25 @@ func ResolveRuntime(p *config.Profile) (*Runtime, error) {
 		if rt.OpenAIKey == "" {
 			return nil, fmt.Errorf("profile %q: environment variable %s is empty; set it or put it in a .env file", name, envName)
 		}
+	case "anthropic":
+		envName := strings.TrimSpace(p.Anthropic.APIKeyEnv)
+		if envName == "" {
+			envName = "ANTHROPIC_API_KEY"
+		}
+		rt.AnthropicKeySource = envName
+		rt.AnthropicKey = strings.TrimSpace(os.Getenv(envName))
+		if rt.AnthropicKey == "" {
+			return nil, fmt.Errorf("profile %q: environment variable %s is empty; set it or put it in a .env file", name, envName)
+		}
+		rt.AnthropicEffort = strings.ToLower(strings.TrimSpace(p.Anthropic.Effort))
+		switch rt.AnthropicEffort {
+		case "", "low", "medium", "high", "xhigh", "max":
+		default:
+			return nil, fmt.Errorf("profile %q has unsupported anthropic.effort %q", name, p.Anthropic.Effort)
+		}
+		if rt.EmbeddingProvider == "" || rt.EmbeddingProvider == "anthropic" {
+			return nil, fmt.Errorf("profile %q: the anthropic provider has no embeddings; set embedding.provider (for example ollama)", name)
+		}
 	}
 
 	switch rt.EmbeddingProvider {
@@ -141,6 +164,9 @@ func (rt *Runtime) ClientConfig(model, systemPrompt string, httpClient *http.Cli
 	case "openai":
 		cfg.BaseURL = rt.OpenAIBaseURL
 		cfg.APIKey = rt.OpenAIKey
+	case "anthropic":
+		cfg.APIKey = rt.AnthropicKey
+		cfg.Effort = rt.AnthropicEffort
 	}
 	return cfg
 }

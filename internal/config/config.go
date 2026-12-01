@@ -38,6 +38,15 @@ type OpenAIProfile struct {
 	APIKeyEnv string `yaml:"api_key_env,omitempty" json:"api_key_env,omitempty"`
 }
 
+// AnthropicProfile configures Claude through Anthropic's native API. The key
+// is read from the environment variable named by APIKeyEnv (default
+// ANTHROPIC_API_KEY), which may come from a .env file.
+type AnthropicProfile struct {
+	APIKeyEnv string `yaml:"api_key_env,omitempty" json:"api_key_env,omitempty"`
+	// Effort: "", low, medium, high, xhigh or max ("" = model default).
+	Effort string `yaml:"effort,omitempty" json:"effort,omitempty"`
+}
+
 // EmbeddingProfile optionally sends embeddings to a different provider than
 // chat. An empty Provider means "same as the chat provider".
 type EmbeddingProfile struct {
@@ -53,6 +62,7 @@ type Profile struct {
 	Ollama      OllamaProfile     `yaml:"ollama" json:"ollama"`
 	OpenRouter  OpenRouterProfile `yaml:"openrouter" json:"openrouter"`
 	OpenAI      OpenAIProfile     `yaml:"openai,omitempty" json:"openai,omitempty"`
+	Anthropic   AnthropicProfile  `yaml:"anthropic,omitempty" json:"anthropic,omitempty"`
 	Embedding   EmbeddingProfile  `yaml:"embedding,omitempty" json:"embedding,omitempty"`
 	Models      Models            `yaml:"models" json:"models"`
 }

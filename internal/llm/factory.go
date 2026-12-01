@@ -25,6 +25,8 @@ type Config struct {
 	SystemPrompt string
 	HTTPClient   *http.Client
 	Log          *slog.Logger
+	// Effort applies to the anthropic provider only ("" = model default).
+	Effort string
 
 	// Optional: send Embed calls to a different provider (for example local
 	// Ollama) while chat goes to Provider. Empty means same as Provider.
@@ -85,9 +87,24 @@ func newSingleClient(provider Provider, baseURL string, cfg Config) (Client, err
 			Log:          cfg.Log,
 		}, nil
 
+	case ProviderAnthropic:
+		if strings.TrimSpace(cfg.Model) == "" {
+			return nil, fmt.Errorf("invalid LLM config: model is required for provider %q", provider)
+		}
+		return NewAnthropicClient(cfg.APIKey, cfg.Model, cfg.SystemPrompt, cfg.Effort, cfg.HTTPClient, cfg.Log), nil
+
 	default:
 		return nil, fmt.Errorf("invalid LLM config: unsupported provider %q", provider)
 	}
+}
+
+// AsBatchGenerator returns the batch-capable client behind c, if any.
+func AsBatchGenerator(c Client) (BatchGenerator, bool) {
+	if s, ok := c.(*splitClient); ok {
+		c = s.Client
+	}
+	b, ok := c.(BatchGenerator)
+	return b, ok
 }
 
 // splitClient sends chat calls to one client and Embed calls to another.

@@ -66,6 +66,9 @@ sqllm addresses part of this by building and maintaining local schema metadata +
 
 - Ollama client (chat + embeddings)
 - OpenRouter client (chat + embeddings)
+- `openai` provider: any OpenAI-compatible endpoint (for example a local router), key read from an environment variable or `.env`
+- `anthropic` provider: Claude through Anthropic's native API (official Go SDK), including Message Batches
+- Embeddings can go to a different provider than chat (`embedding.provider`, for example local Ollama)
 - Intent generation is available through the same provider factory path used by ask/enrich
 - Provider selected through runtime profile + llm.NewClient factory
 
@@ -260,7 +263,25 @@ Practical benefit:
 
 ### Build
 
+No C compiler is needed: SQLite uses a pure-Go driver.
+
     go build -o sqllm ./cmd/sqllm
+
+API keys go in a `.env` file next to where you run sqllm (see `.env.example`); it is git-ignored.
+
+### BIRD Mini-Dev benchmark
+
+    sqllm bird-fetch --dir data/bird        # ~330 MB download, CC BY-SA 4.0, not stored in git
+    sqllm bird-eval --questions data/bird/mini_dev_sqlite.jsonl \
+                    --db-root data/bird/dev_databases --sample 60
+
+`bird-eval` runs a fixed stratified sample against the real BIRD SQLite databases
+(opened read-only) and scores with BIRD's execution accuracy (the set of result rows
+must match). Provider failures are reported as `errored`, not as wrong answers.
+Results are appended per case, so an interrupted run resumes. With the `anthropic`
+provider, `full_schema` questions go out as one Message Batch (half price), and
+`--budget-usd` (default 5) stops a run before a spend ledger shared by all runs
+passes the budget. Run records are in [`records/`](records/README.md).
 
 ### Initialize Profile
 
@@ -402,7 +423,12 @@ Interpretation: baseline quantification now exists, but broader and deeper measu
 
 ---
 
-## Performance Benchmark
+## Performance Benchmark (legacy synthetic set)
+
+> **Caveat:** this benchmark's questions name the exact tables, columns and values
+> (for example "In table users, ... where is_active = 0"), so it mostly measures SQL
+> transcription, not text-to-SQL. It is kept for history. Current results on BIRD
+> Mini-Dev, with natural questions, are in [`records/`](records/README.md).
 
 We evaluate the Text2SQL system across three modes:
 

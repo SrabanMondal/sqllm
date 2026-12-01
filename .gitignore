@@ -1,5 +1,6 @@
 *.md
 !README.md
+!records/*.md
 # the built binary at the repo root (not cmd/sqllm, which holds main.go)
 /sqllm
 *.exe
@@ -7,3 +8,5 @@
 *.db
 # secrets
 .env
+# downloaded benchmark data (sqllm bird-fetch)
+/data/

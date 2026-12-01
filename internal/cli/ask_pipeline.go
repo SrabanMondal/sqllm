@@ -20,6 +20,10 @@ type AskPipelineInput struct {
 	Store           db.Store
 	AskClient       llm.Client
 	RepairClient    llm.Client
+	// PlainClient serves the no-tool modes (single_shot, no_agent,
+	// full_schema) with a system prompt that does not mention tools.
+	// Falls back to AskClient when nil.
+	PlainClient     llm.Client
 	EnableExecution bool
 	Trace           *AskPipelineTrace
 	Log             *slog.Logger
@@ -33,7 +37,27 @@ const (
 	AskModeFullAgent  AskPipelineMode = "full_agent"
 	AskModeSingleShot AskPipelineMode = "single_shot"
 	AskModeNoAgent    AskPipelineMode = "no_agent"
+	// AskModeFullSchema puts every table's full schema in one prompt, with
+	// no retrieval and no tools: the standard baseline for small schemas.
+	AskModeFullSchema AskPipelineMode = "full_schema"
 )
+
+// ParseAskPipelineMode validates a mode name.
+func ParseAskPipelineMode(s string) (AskPipelineMode, error) {
+	switch m := AskPipelineMode(strings.TrimSpace(s)); m {
+	case AskModeFullAgent, AskModeSingleShot, AskModeNoAgent, AskModeFullSchema:
+		return m, nil
+	default:
+		return "", fmt.Errorf("unknown mode %q (want full_agent, single_shot, no_agent or full_schema)", s)
+	}
+}
+
+func (in AskPipelineInput) plainClient() llm.Client {
+	if in.PlainClient != nil {
+		return in.PlainClient
+	}
+	return in.AskClient
+}
 
 // QueryExecutionResult holds tabular query results for optional execution mode.
 type QueryExecutionResult struct {
@@ -176,6 +200,8 @@ func generateSQLForMode(mode AskPipelineMode, input AskPipelineInput, generation
 		return runSingleShotMode(input, generationModel, log)
 	case AskModeNoAgent:
 		return runNoAgentMode(input, generationModel)
+	case AskModeFullSchema:
+		return runFullSchemaMode(input, generationModel)
 	default:
 		return "", 0, nil, fmt.Errorf("unsupported ask pipeline mode: %s", mode)
 	}
@@ -325,7 +351,7 @@ func runSingleShotMode(input AskPipelineInput, generationModel string, log *slog
 		PromptChars:   len(prompt),
 	}
 
-	resp, err := input.AskClient.GenerateWithRetry(generationModel, prompt)
+	resp, err := input.plainClient().GenerateWithRetry(generationModel, prompt)
 	if err != nil {
 		appendAskIterationTrace(input.Trace, iterTrace)
 		return "", 0, nil, fmt.Errorf("single-shot SQL generation failed: %w", err)
@@ -350,7 +376,7 @@ func runNoAgentMode(input AskPipelineInput, generationModel string) (string, int
 	}
 
 	iterTrace := AskIterationTrace{Iteration: 1, PromptChars: len(prompt)}
-	resp, err := input.AskClient.GenerateWithRetry(generationModel, prompt)
+	resp, err := input.plainClient().GenerateWithRetry(generationModel, prompt)
 	if err != nil {
 		appendAskIterationTrace(input.Trace, iterTrace)
 		return "", 0, nil, fmt.Errorf("no-agent SQL generation failed: %w", err)
@@ -370,6 +396,50 @@ func runNoAgentMode(input AskPipelineInput, generationModel string) (string, int
 	iterTrace.ProducedSQL = true
 	appendAskIterationTrace(input.Trace, iterTrace)
 	return finalSQL, 1, nil, nil
+}
+
+// buildFullSchemaPrompt puts the question and every table's full schema in
+// one prompt. Shared by full_schema mode and the batch path of bird-eval.
+func buildFullSchemaPrompt(query string, store db.Store) (string, []string, error) {
+	tables, err := store.GetTables()
+	if err != nil {
+		return "", nil, fmt.Errorf("failed to load schema for full_schema mode: %w", err)
+	}
+
+	var b strings.Builder
+	b.WriteString(query)
+	b.WriteString("\n\nDatabase schema (all tables):\n")
+	names := make([]string, 0, len(tables))
+	for _, t := range tables {
+		b.WriteString(buildFullTableContext(t, store))
+		b.WriteString("\n")
+		names = append(names, strings.ToLower(strings.TrimSpace(t.TableName)))
+	}
+	sort.Strings(names)
+	return b.String(), names, nil
+}
+
+func runFullSchemaMode(input AskPipelineInput, generationModel string) (string, int, []string, error) {
+	prompt, names, err := buildFullSchemaPrompt(input.Query, input.Store)
+	if err != nil {
+		return "", 0, nil, err
+	}
+
+	iterTrace := AskIterationTrace{Iteration: 1, FullTables: len(names), PromptChars: len(prompt)}
+	resp, err := input.plainClient().GenerateWithRetry(generationModel, prompt)
+	if err != nil {
+		appendAskIterationTrace(input.Trace, iterTrace)
+		return "", 0, nil, fmt.Errorf("full-schema SQL generation failed: %w", err)
+	}
+
+	finalSQL := strings.TrimSpace(resp.Content)
+	if finalSQL == "" {
+		appendAskIterationTrace(input.Trace, iterTrace)
+		return "", 0, nil, fmt.Errorf("LLM returned empty response in full_schema mode")
+	}
+	iterTrace.ProducedSQL = true
+	appendAskIterationTrace(input.Trace, iterTrace)
+	return finalSQL, 1, names, nil
 }
 
 func buildNoAgentPrompt(query string, store db.Store) (string, error) {

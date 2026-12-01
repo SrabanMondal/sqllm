@@ -1,0 +1,682 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/SrabanMondal/text2sql/internal/config"
+	"github.com/SrabanMondal/text2sql/internal/llm"
+	runtimecfg "github.com/SrabanMondal/text2sql/internal/runtime"
+	"github.com/lmittmann/tint"
+	"github.com/spf13/cobra"
+)
+
+// Result statuses. Only correct and incorrect count toward accuracy:
+// "errored" means the LLM provider failed (rate limit, network), and
+// "gold_error" means the reference SQL itself could not be run.
+const (
+	birdCorrect   = "correct"
+	birdIncorrect = "incorrect"
+	birdErrored   = "errored"
+	birdGoldError = "gold_error"
+)
+
+type birdCaseResult struct {
+	QuestionID      int      `json:"question_id"`
+	DBID            string   `json:"db_id"`
+	Difficulty      string   `json:"difficulty"`
+	Mode            string   `json:"mode"`
+	Evidence        bool     `json:"evidence"`
+	Model           string   `json:"model"`
+	Status          string   `json:"status"`
+	PredSQL         string   `json:"pred_sql,omitempty"`
+	GoldSQL         string   `json:"gold_sql"`
+	Error           string   `json:"error,omitempty"`
+	LatencyMs       int64    `json:"latency_ms"`
+	Iterations      int      `json:"iterations"`
+	ToolCalls       []string `json:"tool_calls,omitempty"`
+	RetrievedTables []string `json:"retrieved_tables,omitempty"`
+	LLMRequests      int64    `json:"llm_requests"`
+	PromptTokens     int64    `json:"prompt_tokens"`
+	CompletionTokens int64    `json:"completion_tokens"`
+	CostUSD          float64  `json:"cost_usd"`
+	Batched          bool     `json:"batched,omitempty"`
+	FinishedAt       string   `json:"finished_at"`
+}
+
+func (r birdCaseResult) key() string {
+	return fmt.Sprintf("%s|%d|%t|%s", r.Mode, r.QuestionID, r.Evidence, r.Model)
+}
+
+type birdEvalOptions struct {
+	QuestionsPath string
+	DBRoot        string
+	WorkDir       string
+	OutPath       string
+	LogPath       string
+	Sample        int
+	Seed          int64
+	Evidence      bool
+	Modes         []AskPipelineMode
+	MaxPerHour    int
+	QueryTimeout  time.Duration
+	IDs           []int
+	Profile       string
+	Batch         bool
+	BudgetUSD     float64
+	LedgerPath    string
+}
+
+func newBirdEvalCommand() *cobra.Command {
+	var opts birdEvalOptions
+	var modes string
+
+	cmd := &cobra.Command{
+		Use:   "bird-eval",
+		Short: "Evaluate on BIRD Mini-Dev (SQLite) with a fixed stratified sample",
+		Long: `Runs the ask pipeline on BIRD Mini-Dev questions against the real BIRD SQLite
+databases (opened read-only) and scores with BIRD's execution accuracy: the set
+of result rows must match the gold query's.
+
+Results are appended to a JSONL file one case at a time, so an interrupted run
+resumes where it stopped. Provider failures are recorded as "errored" and are
+excluded from accuracy instead of being counted as wrong answers.`,
+		RunE: func(_ *cobra.Command, _ []string) error {
+			for _, m := range strings.Split(modes, ",") {
+				if strings.TrimSpace(m) == "" {
+					continue
+				}
+				mode, err := ParseAskPipelineMode(m)
+				if err != nil {
+					return err
+				}
+				opts.Modes = append(opts.Modes, mode)
+			}
+			if len(opts.Modes) == 0 {
+				return fmt.Errorf("no modes given")
+			}
+			return runBirdEval(opts)
+		},
+	}
+
+	home, _ := os.UserHomeDir()
+	cmd.Flags().StringVar(&opts.QuestionsPath, "questions", "", "Path to mini_dev_sqlite.jsonl (required)")
+	cmd.Flags().StringVar(&opts.DBRoot, "db-root", "", "Path to BIRD dev_databases folder (required)")
+	cmd.Flags().StringVar(&opts.WorkDir, "work-dir", filepath.Join(home, ".sqllm", "eval", "bird"), "Folder for cached per-database metadata stores")
+	cmd.Flags().StringVar(&opts.OutPath, "out", "bird-results.jsonl", "JSONL file results are appended to (also used to resume)")
+	cmd.Flags().StringVar(&opts.LogPath, "log", "", "Write the detailed pipeline log to this file instead of the terminal")
+	cmd.Flags().IntVar(&opts.Sample, "sample", 60, "Number of questions, stratified by database (0 = all)")
+	cmd.Flags().Int64Var(&opts.Seed, "seed", 42, "Random seed for the sample")
+	cmd.Flags().BoolVar(&opts.Evidence, "evidence", true, "Append BIRD's evidence (business definitions) to each question")
+	cmd.Flags().StringVar(&modes, "modes", "full_agent,full_schema", "Comma-separated modes: full_agent, full_schema, single_shot, no_agent")
+	cmd.Flags().IntVar(&opts.MaxPerHour, "max-per-hour", 0, "Pace chat requests to at most this many per hour (0 = no pacing)")
+	cmd.Flags().DurationVar(&opts.QueryTimeout, "query-timeout", 60*time.Second, "Timeout for running each gold or predicted query")
+	cmd.Flags().IntSliceVar(&opts.IDs, "ids", nil, "Only these question_ids (overrides --sample)")
+	cmd.Flags().StringVar(&opts.Profile, "profile", "", "Profile to use instead of the active one")
+	cmd.Flags().BoolVar(&opts.Batch, "batch", true, "Send full_schema questions as one Message Batch (half price) when the provider supports it")
+	cmd.Flags().Float64Var(&opts.BudgetUSD, "budget-usd", 5, "Stop before total spend in the ledger passes this many dollars (0 = no limit)")
+	cmd.Flags().StringVar(&opts.LedgerPath, "ledger", "", "Spend ledger shared by all runs (default: spend-ledger.jsonl next to --out)")
+	_ = cmd.MarkFlagRequired("questions")
+	_ = cmd.MarkFlagRequired("db-root")
+	return cmd
+}
+
+func runBirdEval(opts birdEvalOptions) error {
+	var profile *config.Profile
+	var err error
+	if strings.TrimSpace(opts.Profile) != "" {
+		profile, err = config.LoadProfile(opts.Profile)
+	} else {
+		profile, err = config.LoadActiveProfile()
+	}
+	if err != nil {
+		return err
+	}
+	rt, err := runtimecfg.ResolveRuntime(profile)
+	if err != nil {
+		return fmt.Errorf("failed to resolve runtime from active profile: %w", err)
+	}
+
+	log, closeLog, err := birdLogger(opts.LogPath)
+	if err != nil {
+		return err
+	}
+	defer closeLog()
+
+	llm.SetMaxRequestsPerHour(opts.MaxPerHour)
+
+	all, err := LoadBirdQuestions(opts.QuestionsPath)
+	if err != nil {
+		return err
+	}
+	var questions []BirdQuestion
+	if len(opts.IDs) > 0 {
+		want := map[int]bool{}
+		for _, id := range opts.IDs {
+			want[id] = true
+		}
+		for _, q := range all {
+			if want[q.QuestionID] {
+				questions = append(questions, q)
+			}
+		}
+		sortBirdQuestions(questions)
+	} else {
+		questions = SampleBirdQuestions(all, opts.Sample, opts.Seed)
+	}
+	if len(questions) == 0 {
+		return fmt.Errorf("no questions selected")
+	}
+
+	done, err := readBirdResults(opts.OutPath)
+	if err != nil {
+		return err
+	}
+	doneKeys := map[string]bool{}
+	for _, r := range done {
+		doneKeys[r.key()] = true
+	}
+
+	out, err := os.OpenFile(opts.OutPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		return fmt.Errorf("open results file: %w", err)
+	}
+	defer out.Close()
+
+	httpClient := &http.Client{Timeout: 180 * time.Second}
+	askClient, err := llm.NewClient(rt.ClientConfig(rt.Models.SQL, llm.AskSystemPrompt, httpClient, log))
+	if err != nil {
+		return err
+	}
+	plainClient, err := llm.NewClient(rt.ClientConfig(rt.Models.SQL, llm.PlainSQLSystemPrompt, httpClient, log))
+	if err != nil {
+		return err
+	}
+	repairClient, err := llm.NewClient(rt.ClientConfig(rt.Models.SQL, llm.RepairSystemPrompt, httpClient, log))
+	if err != nil {
+		return err
+	}
+
+	total := len(questions) * len(opts.Modes)
+	fmt.Printf("BIRD eval: %d questions x %d modes = %d cases (model %s, evidence=%t, already done %d)\n",
+		len(questions), len(opts.Modes), total, rt.Models.SQL, opts.Evidence, countDone(questions, opts, rt.Models.SQL, doneKeys))
+
+	ledgerPath := opts.LedgerPath
+	if ledgerPath == "" {
+		ledgerPath = filepath.Join(filepath.Dir(opts.OutPath), "spend-ledger.jsonl")
+	}
+	spentBefore, err := ledgerTotal(ledgerPath)
+	if err != nil {
+		return err
+	}
+	guard := budgetGuard{budget: opts.BudgetUSD, atStart: spentBefore, sessionUSD: llm.CostUSD}
+	if opts.BudgetUSD > 0 {
+		fmt.Printf("Budget: $%.3f of $%.2f already spent (ledger %s)\n", spentBefore, opts.BudgetUSD, ledgerPath)
+		if !guard.allow(0.01) {
+			return fmt.Errorf("budget reached: $%.3f of $%.2f spent; raise --budget-usd to continue", spentBefore, opts.BudgetUSD)
+		}
+	}
+	runName := filepath.Base(opts.OutPath)
+
+	// Batch path: every pending full_schema question goes out as one Message
+	// Batch before the per-question loop; the loop then repairs and scores.
+	batchResults := map[int]llm.BatchResult{}
+	useBatch := false
+	if gen, ok := llm.AsBatchGenerator(plainClient); ok && opts.Batch && containsMode(opts.Modes, AskModeFullSchema) {
+		prompts := map[int]string{}
+		pendingByDB := map[string][]BirdQuestion{}
+		for _, q := range questions {
+			k := birdCaseResult{Mode: string(AskModeFullSchema), QuestionID: q.QuestionID, Evidence: opts.Evidence, Model: rt.Models.SQL}.key()
+			if !doneKeys[k] {
+				pendingByDB[q.DBID] = append(pendingByDB[q.DBID], q)
+			}
+		}
+		for dbID, qs := range pendingByDB {
+			store, cleanup, err := prepareBirdStore(opts.DBRoot, dbID, opts.WorkDir, askClient, rt.Models.Embedding, log)
+			if err != nil {
+				return err
+			}
+			for _, q := range qs {
+				p, _, err := buildFullSchemaPrompt(birdPrompt(q, opts.Evidence), store)
+				if err != nil {
+					cleanup()
+					return err
+				}
+				prompts[q.QuestionID] = p
+			}
+			cleanup()
+		}
+		if len(prompts) > 0 {
+			before := llm.CostUSD()
+			res, err := runFullSchemaBatch(gen, rt.Models.SQL, opts.OutPath, opts.Evidence, prompts, guard, log)
+			if err != nil {
+				return err
+			}
+			batchResults = res
+			useBatch = true
+			if err := appendLedger(ledgerPath, spendEntry{Run: runName, Kind: "batch", Model: rt.Models.SQL, CostUSD: llm.CostUSD() - before,
+				Note: fmt.Sprintf("full_schema batch, %d questions", len(prompts))}); err != nil {
+				return err
+			}
+		}
+	}
+
+	byDB := map[string][]BirdQuestion{}
+	var dbOrder []string
+	for _, q := range questions {
+		if _, ok := byDB[q.DBID]; !ok {
+			dbOrder = append(dbOrder, q.DBID)
+		}
+		byDB[q.DBID] = append(byDB[q.DBID], q)
+	}
+
+	caseNo := 0
+	for _, dbID := range dbOrder {
+		pending := false
+		for _, q := range byDB[dbID] {
+			for _, m := range opts.Modes {
+				if !doneKeys[birdCaseResult{Mode: string(m), QuestionID: q.QuestionID, Evidence: opts.Evidence, Model: rt.Models.SQL}.key()] {
+					pending = true
+				}
+			}
+		}
+		if !pending {
+			caseNo += len(byDB[dbID]) * len(opts.Modes)
+			continue
+		}
+
+		store, cleanup, err := prepareBirdStore(opts.DBRoot, dbID, opts.WorkDir, askClient, rt.Models.Embedding, log)
+		if err != nil {
+			return err
+		}
+
+		sqlitePath, _ := birdSQLitePath(opts.DBRoot, dbID)
+		dbURL := readOnlySQLiteURL(sqlitePath)
+		target, err := sql.Open("sqlite3", dbURL)
+		if err != nil {
+			cleanup()
+			return err
+		}
+
+		dbRuntime := *rt
+		dbRuntime.DatabaseURL = dbURL
+
+		for _, q := range byDB[dbID] {
+			var gold map[string]struct{}
+			var goldErr error
+			goldRun := false
+
+			for _, mode := range opts.Modes {
+				caseNo++
+				res := birdCaseResult{
+					QuestionID: q.QuestionID,
+					DBID:       q.DBID,
+					Difficulty: q.Difficulty,
+					Mode:       string(mode),
+					Evidence:   opts.Evidence,
+					Model:      rt.Models.SQL,
+					GoldSQL:    q.SQL,
+				}
+				if doneKeys[res.key()] {
+					continue
+				}
+
+				if !guard.allow(0.005) {
+					_ = target.Close()
+					cleanup()
+					printBirdSummary(filterBirdResults(mustReadResults(opts.OutPath), questions, opts, rt.Models.SQL))
+					return fmt.Errorf("budget reached: $%.3f of $%.2f spent; stopped before case %d (rerun with a higher --budget-usd to resume)", guard.spent(), opts.BudgetUSD, caseNo)
+				}
+
+				if !goldRun {
+					gold, goldErr = queryRowSet(target, q.SQL, opts.QueryTimeout)
+					goldRun = true
+				}
+
+				before := llm.RequestCount()
+				ptBefore, ctBefore := llm.TokenUsage()
+				costBefore := llm.CostUSD()
+				trace := &AskPipelineTrace{}
+				started := time.Now()
+
+				var result *AskPipelineResult
+				var runErr error
+				if br, ok := batchResults[q.QuestionID]; ok && useBatch && mode == AskModeFullSchema {
+					// Batched: the SQL is already generated; repair (normal
+					// API, rare) and score here.
+					res.Batched = true
+					res.PromptTokens, res.CompletionTokens = br.InputTokens, br.OutputTokens
+					res.LLMRequests = 1
+					res.CostUSD = br.CostUSD
+					res.Iterations = 1
+					switch {
+					case br.Err != nil:
+						runErr = br.Err
+					case br.Response == nil || br.Response.Content == "":
+						runErr = fmt.Errorf("LLM returned empty response in full_schema mode")
+					default:
+						fixed, err := repairSQLIfNeeded(repairClient, target, "sqlite", birdPrompt(q, opts.Evidence), br.Response.Content, log)
+						if err != nil {
+							runErr = err
+						} else {
+							result = &AskPipelineResult{FinalSQL: fixed}
+						}
+					}
+				} else {
+					result, runErr = RunAskPipeline(AskPipelineInput{
+						Query:        birdPrompt(q, opts.Evidence),
+						Runtime:      &dbRuntime,
+						Store:        store,
+						AskClient:    askClient,
+						PlainClient:  plainClient,
+						RepairClient: repairClient,
+						Trace:        trace,
+						Log:          log,
+						Mode:         mode,
+					})
+					res.ToolCalls, _, _ = summarizeTrace(trace)
+					res.Iterations = len(trace.Iterations)
+				}
+				res.LatencyMs = time.Since(started).Milliseconds()
+				res.LLMRequests += llm.RequestCount() - before
+				ptAfter, ctAfter := llm.TokenUsage()
+				res.PromptTokens += ptAfter - ptBefore
+				res.CompletionTokens += ctAfter - ctBefore
+				caseCost := llm.CostUSD() - costBefore
+				res.CostUSD += caseCost
+				if err := appendLedger(ledgerPath, spendEntry{Run: runName, Kind: "case", Model: rt.Models.SQL, CostUSD: caseCost,
+					Note: fmt.Sprintf("%s q%d", mode, q.QuestionID)}); err != nil {
+					_ = target.Close()
+					cleanup()
+					return err
+				}
+				if result != nil {
+					res.PredSQL = result.FinalSQL
+					res.RetrievedTables = result.RetrievedTables
+					if result.IterationCount > 0 {
+						res.Iterations = result.IterationCount
+					}
+				}
+
+				switch {
+				case goldErr != nil:
+					res.Status = birdGoldError
+					res.Error = "gold SQL failed: " + goldErr.Error()
+				case runErr != nil && isProviderError(runErr):
+					res.Status = birdErrored
+					res.Error = runErr.Error()
+				case runErr != nil:
+					res.Status = birdIncorrect
+					res.Error = runErr.Error()
+				default:
+					pred, predErr := queryRowSet(target, res.PredSQL, opts.QueryTimeout)
+					if predErr != nil {
+						res.Status = birdIncorrect
+						res.Error = "predicted SQL failed: " + predErr.Error()
+					} else if sameRowSet(gold, pred) {
+						res.Status = birdCorrect
+					} else {
+						res.Status = birdIncorrect
+						res.Error = fmt.Sprintf("result mismatch (gold %d rows, predicted %d rows)", len(gold), len(pred))
+					}
+				}
+				res.FinishedAt = time.Now().Format(time.RFC3339)
+
+				if err := appendBirdResult(out, res); err != nil {
+					_ = target.Close()
+					cleanup()
+					return err
+				}
+				fmt.Printf("[%d/%d] %-11s q%-4d %-24s %-11s %-10s %5.1fs llm=%d tok=%d+%d $%.4f (total $%.3f)\n",
+					caseNo, total, mode, q.QuestionID, q.DBID, q.Difficulty, res.Status,
+					float64(res.LatencyMs)/1000, res.LLMRequests, res.PromptTokens, res.CompletionTokens,
+					res.CostUSD, guard.spent())
+			}
+		}
+
+		_ = target.Close()
+		cleanup()
+	}
+
+	all2, err := readBirdResults(opts.OutPath)
+	if err != nil {
+		return err
+	}
+	printBirdSummary(filterBirdResults(all2, questions, opts, rt.Models.SQL))
+	return nil
+}
+
+func containsMode(modes []AskPipelineMode, m AskPipelineMode) bool {
+	for _, x := range modes {
+		if x == m {
+			return true
+		}
+	}
+	return false
+}
+
+func mustReadResults(path string) []birdCaseResult {
+	r, _ := readBirdResults(path)
+	return r
+}
+
+func countDone(qs []BirdQuestion, opts birdEvalOptions, model string, doneKeys map[string]bool) int {
+	n := 0
+	for _, q := range qs {
+		for _, m := range opts.Modes {
+			if doneKeys[birdCaseResult{Mode: string(m), QuestionID: q.QuestionID, Evidence: opts.Evidence, Model: model}.key()] {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// isProviderError reports failures of the LLM service itself (rate limits,
+// network, 5xx), which say nothing about the model's SQL ability.
+func isProviderError(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "LLM API request failed") ||
+		strings.Contains(msg, "LLM request failed after")
+}
+
+// queryRowSet runs a query and returns its rows as a set, the way BIRD's
+// official scorer compares results (set(predicted) == set(gold)): column
+// names, row order and duplicate rows do not matter.
+func queryRowSet(db *sql.DB, query string, timeout time.Duration) (map[string]struct{}, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	rows, err := db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	cols, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
+
+	set := map[string]struct{}{}
+	for rows.Next() {
+		values := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range values {
+			ptrs[i] = &values[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			return nil, err
+		}
+		parts := make([]string, len(values))
+		for i, v := range values {
+			parts[i] = formatQueryValue(v)
+		}
+		set[strings.Join(parts, "\x1f")] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("query timed out after %s", timeout)
+		}
+		return nil, err
+	}
+	return set, nil
+}
+
+func sameRowSet(a, b map[string]struct{}) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k := range a {
+		if _, ok := b[k]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func appendBirdResult(w io.Writer, r birdCaseResult) error {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(append(b, '\n'))
+	return err
+}
+
+func readBirdResults(path string) ([]birdCaseResult, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer f.Close()
+
+	var out []birdCaseResult
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 1024*1024), 16*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var r birdCaseResult
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			continue // a half-written last line from an interrupted run
+		}
+		out = append(out, r)
+	}
+	return out, scanner.Err()
+}
+
+func filterBirdResults(results []birdCaseResult, qs []BirdQuestion, opts birdEvalOptions, model string) []birdCaseResult {
+	ids := map[int]bool{}
+	for _, q := range qs {
+		ids[q.QuestionID] = true
+	}
+	modes := map[string]bool{}
+	for _, m := range opts.Modes {
+		modes[string(m)] = true
+	}
+	latest := map[string]birdCaseResult{}
+	for _, r := range results {
+		if ids[r.QuestionID] && modes[r.Mode] && r.Evidence == opts.Evidence && r.Model == model {
+			latest[r.key()] = r
+		}
+	}
+	out := make([]birdCaseResult, 0, len(latest))
+	for _, r := range latest {
+		out = append(out, r)
+	}
+	return out
+}
+
+func printBirdSummary(results []birdCaseResult) {
+	type agg struct {
+		correct, incorrect, errored, goldErr int
+		latency, requests                    int64
+	}
+	byMode := map[string]*agg{}
+	byModeDiff := map[string]*agg{}
+	for _, r := range results {
+		for _, key := range []string{r.Mode, r.Mode + "|" + r.Difficulty} {
+			m := byMode
+			if strings.Contains(key, "|") {
+				m = byModeDiff
+			}
+			a, ok := m[key]
+			if !ok {
+				a = &agg{}
+				m[key] = a
+			}
+			switch r.Status {
+			case birdCorrect:
+				a.correct++
+			case birdIncorrect:
+				a.incorrect++
+			case birdErrored:
+				a.errored++
+			case birdGoldError:
+				a.goldErr++
+			}
+			a.latency += r.LatencyMs
+			a.requests += r.LLMRequests
+		}
+	}
+
+	modes := make([]string, 0, len(byMode))
+	for m := range byMode {
+		modes = append(modes, m)
+	}
+	sort.Strings(modes)
+
+	fmt.Println("\n=== BIRD Mini-Dev summary (accuracy excludes errored and gold_error) ===")
+	fmt.Printf("%-12s %9s %9s %8s %8s %10s %9s\n", "mode", "accuracy", "correct", "errored", "gold_err", "avg_sec", "avg_llm")
+	for _, m := range modes {
+		a := byMode[m]
+		scored := a.correct + a.incorrect
+		n := scored + a.errored + a.goldErr
+		acc := 0.0
+		if scored > 0 {
+			acc = 100 * float64(a.correct) / float64(scored)
+		}
+		fmt.Printf("%-12s %8.1f%% %4d/%-4d %8d %8d %10.1f %9.1f\n", m, acc, a.correct, scored, a.errored, a.goldErr,
+			float64(a.latency)/1000/float64(max(n, 1)), float64(a.requests)/float64(max(n, 1)))
+		for _, d := range []string{"simple", "moderate", "challenging"} {
+			if b, ok := byModeDiff[m+"|"+d]; ok {
+				s := b.correct + b.incorrect
+				da := 0.0
+				if s > 0 {
+					da = 100 * float64(b.correct) / float64(s)
+				}
+				fmt.Printf("  %-10s %8.1f%% %4d/%-4d\n", d, da, b.correct, s)
+			}
+		}
+	}
+}
+
+func birdLogger(path string) (*slog.Logger, func(), error) {
+	if strings.TrimSpace(path) == "" {
+		return slog.New(tint.NewHandler(os.Stderr, &tint.Options{Level: slog.LevelInfo})), func() {}, nil
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open log file: %w", err)
+	}
+	h := slog.NewTextHandler(f, &slog.HandlerOptions{Level: slog.LevelDebug})
+	return slog.New(h), func() { _ = f.Close() }, nil
+}

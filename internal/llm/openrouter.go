@@ -31,6 +31,10 @@ type openAIChatRequest struct {
 }
 
 type openAIChatResponse struct {
+	Usage struct {
+		PromptTokens     int64 `json:"prompt_tokens"`
+		CompletionTokens int64 `json:"completion_tokens"`
+	} `json:"usage"`
 	Choices []struct {
 		FinishReason string `json:"finish_reason"`
 		Message      struct {
@@ -99,6 +103,10 @@ func (c *OpenAICompatClient) post(path string, payload any, log *slog.Logger) ([
 	req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	req.Header.Set("Content-Type", "application/json")
 
+	if path == "/chat/completions" {
+		waitForTurn()
+	}
+
 	resp, err := resolveHTTPClient(c.HTTPClient).Do(req)
 	if err != nil {
 		log.Error("LLM API request failed (network error)", "path", path, "error", err)
@@ -153,6 +161,8 @@ func (c *OpenAICompatClient) Generate(model string, prompt string, tools ...Tool
 	if len(parsed.Choices) == 0 {
 		return nil, fmt.Errorf("LLM API request failed: empty choices")
 	}
+	addTokenUsage(parsed.Usage.PromptTokens, parsed.Usage.CompletionTokens)
+	log.Info("token usage", "prompt_tokens", parsed.Usage.PromptTokens, "completion_tokens", parsed.Usage.CompletionTokens)
 
 	choice := parsed.Choices[0]
 	result := &LLMResponse{
