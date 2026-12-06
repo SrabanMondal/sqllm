@@ -82,6 +82,7 @@ type birdEvalOptions struct {
 	Profiles      bool
 	ContextBudget int
 	Privacy       string // column profile privacy mode
+	Agent         AgentBudget
 }
 
 func newBirdEvalCommand() *cobra.Command {
@@ -139,6 +140,9 @@ excluded from accuracy instead of being counted as wrong answers.`,
 	cmd.Flags().BoolVar(&opts.Profiles, "profiles", true, "Show column profiles (values, ranges, NULL shares) in the schema context of routed and full_schema")
 	cmd.Flags().IntVar(&opts.ContextBudget, "context-budget", DefaultContextBudget, "Schema-context budget in estimated tokens for routed mode: the whole schema when it fits, else the most relevant tables")
 	cmd.Flags().StringVar(&opts.Privacy, "privacy", "samples", "Column profile privacy mode: samples, shape or schema")
+	cmd.Flags().IntVar(&opts.Agent.MaxTurns, "agent-max-turns", DefaultAgentMaxTurns, "agent mode: most model turns per question")
+	cmd.Flags().Float64Var(&opts.Agent.MaxCostUSD, "agent-budget-usd", DefaultAgentMaxCostUSD, "agent mode: cost budget per question in USD (the model is told to submit at 80%)")
+	cmd.Flags().DurationVar(&opts.Agent.MaxWall, "agent-timeout", DefaultAgentMaxWall, "agent mode: wall-time budget per question")
 	_ = cmd.MarkFlagRequired("questions")
 	_ = cmd.MarkFlagRequired("db-root")
 	return cmd
@@ -396,6 +400,9 @@ func runBirdEval(opts birdEvalOptions) error {
 						// Phase 1: budget-routed context and profiles.
 						ContextBudget:  opts.ContextBudget,
 						RenderProfiles: opts.Profiles,
+						// Phase 2: the agent's value tools obey the same privacy mode.
+						Privacy: opts.Privacy,
+						Agent:   opts.Agent,
 					})
 					res.ToolCalls, _, _ = summarizeTrace(trace)
 					res.Iterations = len(trace.Iterations)

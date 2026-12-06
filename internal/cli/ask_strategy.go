@@ -26,6 +26,10 @@ const (
 	// otherwise the most relevant tables in full up to the budget; one call,
 	// no tools.
 	AskModeRouted AskPipelineMode = "routed"
+	// AskModeAgent starts from the routed context and lets the model use
+	// read-only tools (search_tables, describe_table, sample_values,
+	// run_query) before it answers through submit_sql.
+	AskModeAgent AskPipelineMode = "agent"
 
 	// DefaultAskMode is used when no mode is given.
 	DefaultAskMode = AskModeLegacyAgent
@@ -56,6 +60,7 @@ var strategies = registerStrategies(
 	legacyNoAgentStrategy{},
 	fullSchemaStrategy{},
 	routedStrategy{},
+	agentStrategy{},
 )
 
 // deprecatedModeAliases maps old mode names (still found in result files and
