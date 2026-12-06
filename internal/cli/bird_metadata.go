@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"fmt"
@@ -44,8 +45,15 @@ func benchStorePath(workDir, dbID, sqlitePath string) string {
 // prepareBirdStore builds (or reuses) the sqllm metadata store for one
 // benchmark database: schema from the dataset's SQLite file, table intents and
 // column hints from the dataset's column descriptions when it is a
-// bench.Describer (no LLM calls), embeddings from the embedder.
-func prepareBirdStore(ds bench.Dataset, dbID, workDir string, embedder llm.Client, embeddingModel string, log *slog.Logger) (db.Store, func(), error) {
+// bench.Describer (no LLM calls), embeddings from the embedder, and column
+// profiles made with the given privacy mode ("" = samples). A cached store
+// whose profiles are missing or were made with another mode gets new profiles
+// without being embedded again.
+func prepareBirdStore(ds bench.Dataset, dbID, workDir string, embedder llm.Client, embeddingModel, privacy string, log *slog.Logger) (db.Store, func(), error) {
+	privacy, err := db.ParsePrivacy(privacy)
+	if err != nil {
+		return nil, nil, err
+	}
 	sqlitePath, err := ds.DatabasePath(dbID)
 	if err != nil {
 		return nil, nil, err
@@ -76,6 +84,10 @@ func prepareBirdStore(ds bench.Dataset, dbID, workDir string, embedder llm.Clien
 		}
 		if ready {
 			log.Info("reusing BIRD metadata store", "db", dbID, "tables", len(existing))
+			if err := ensureBirdProfiles(store, sqlitePath, dbID, privacy, log); err != nil {
+				cleanup()
+				return nil, nil, err
+			}
 			return store, cleanup, nil
 		}
 	}
@@ -155,6 +167,34 @@ func prepareBirdStore(ds bench.Dataset, dbID, workDir string, embedder llm.Clien
 		}
 	}
 
+	if _, err := ensureProfiles(context.Background(), store, targetDB, "sqlite3", privacy, log); err != nil {
+		cleanup()
+		return nil, nil, fmt.Errorf("profile %s: %w", dbID, err)
+	}
+
 	log.Info("built BIRD metadata store", "db", dbID, "tables", len(schemas), "path", metaPath)
 	return store, cleanup, nil
+}
+
+// ensureBirdProfiles adds or remakes the column profiles of a cached store
+// (reading the benchmark database read-only), keeping its embeddings.
+func ensureBirdProfiles(store *db.SQLiteStore, sqlitePath, dbID, privacy string, log *slog.Logger) error {
+	need, err := store.TablesNeedingProfiles(privacy)
+	if err != nil {
+		return fmt.Errorf("check profiles of %s: %w", dbID, err)
+	}
+	if len(need) == 0 {
+		return nil
+	}
+	targetDB, err := sql.Open("sqlite3", readOnlySQLiteURL(sqlitePath))
+	if err != nil {
+		return fmt.Errorf("open %s: %w", dbID, err)
+	}
+	defer targetDB.Close()
+	n, err := ensureProfiles(context.Background(), store, targetDB, "sqlite3", privacy, log)
+	if err != nil {
+		return fmt.Errorf("profile %s: %w", dbID, err)
+	}
+	log.Info("added column profiles to cached BIRD store", "db", dbID, "tables", n, "privacy", privacy)
+	return nil
 }

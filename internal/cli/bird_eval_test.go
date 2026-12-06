@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/SrabanMondal/text2sql/internal/bench"
+	"github.com/SrabanMondal/text2sql/internal/db"
 )
 
 func TestProviderErrorsAreNotScoredAsWrong(t *testing.T) {
@@ -64,7 +65,7 @@ func TestPrepareBirdStoreUsesDatasetDescriber(t *testing.T) {
 	work := filepath.Join(root, "work")
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	emb := &countingEmbedder{}
-	store, cleanup, err := prepareBirdStore(ds, "shop", work, emb, "e", log)
+	store, cleanup, err := prepareBirdStore(ds, "shop", work, emb, "e", "", log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,13 +95,107 @@ func TestPrepareBirdStoreUsesDatasetDescriber(t *testing.T) {
 	}
 
 	emb2 := &countingEmbedder{}
-	_, cleanup2, err := prepareBirdStore(ds, "shop", work, emb2, "e", log)
+	_, cleanup2, err := prepareBirdStore(ds, "shop", work, emb2, "e", "", log)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cleanup2()
 	if emb2.embeds != 0 {
 		t.Errorf("second prepare should reuse the cache, made %d embed calls", emb2.embeds)
+	}
+}
+
+// A cached store made before profiles existed gets profiles without a single
+// embed call, under the same file name; a new privacy mode re-profiles it.
+func TestPrepareBirdStoreAddsProfilesWithoutEmbedding(t *testing.T) {
+	root := t.TempDir()
+	dbRoot := filepath.Join(root, "bird")
+	if err := os.MkdirAll(filepath.Join(dbRoot, "shop"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	sqlitePath := filepath.Join(dbRoot, "shop", "shop.sqlite")
+	w, err := sql.Open("sqlite3", sqlitePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{
+		"CREATE TABLE orders (id INTEGER, status TEXT, email TEXT)",
+		"INSERT INTO orders VALUES (1, 'paid', 'a@x.com'), (2, 'open', 'b@x.com'), (3, 'paid', 'c@x.com')",
+	} {
+		if _, err := w.Exec(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = w.Close()
+
+	ds := bench.BIRD{DBRoot: dbRoot}
+	work := filepath.Join(root, "work")
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if _, cleanup, err := prepareBirdStore(ds, "shop", work, &countingEmbedder{}, "e", "", log); err != nil {
+		t.Fatal(err)
+	} else {
+		cleanup()
+	}
+
+	// Turn the cache into an old one: no profiles, no recorded mode.
+	metaPath := benchStorePath(work, "shop", sqlitePath)
+	m, err := sql.Open("sqlite3", metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Exec("UPDATE columns SET profile = NULL; UPDATE tables SET profile_privacy = NULL"); err != nil {
+		t.Fatal(err)
+	}
+	_ = m.Close()
+
+	statusOf := func(privacy string) (*db.ColumnProfile, *db.ColumnProfile, int) {
+		t.Helper()
+		emb := &countingEmbedder{}
+		store, cleanup, err := prepareBirdStore(ds, "shop", work, emb, "e", privacy, log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer cleanup()
+		tbl, err := store.GetTableByName("orders")
+		if err != nil || tbl == nil {
+			t.Fatalf("orders: %v", err)
+		}
+		if len(tbl.Embedding) == 0 {
+			t.Fatal("embedding lost")
+		}
+		var status, email *db.ColumnProfile
+		for _, c := range tbl.Columns {
+			switch c.Name {
+			case "status":
+				status = c.Profile
+			case "email":
+				email = c.Profile
+			}
+		}
+		return status, email, emb.embeds
+	}
+
+	status, email, embeds := statusOf("samples")
+	if embeds != 0 {
+		t.Errorf("adding profiles made %d embed calls", embeds)
+	}
+	if status == nil || status.Privacy != db.PrivacySamples || len(status.TopValues) == 0 || status.TopValues[0].Value != "paid" {
+		t.Fatalf("status profile = %+v", status)
+	}
+	if email == nil || !email.Masked || len(email.TopValues) != 0 {
+		t.Errorf("email profile = %+v", email)
+	}
+
+	status, _, embeds = statusOf("shape")
+	if embeds != 0 || status == nil || status.Privacy != db.PrivacyShape || len(status.TopValues) != 0 {
+		t.Errorf("shape: embeds %d profile %+v", embeds, status)
+	}
+	status, _, embeds = statusOf("schema")
+	if embeds != 0 || status != nil {
+		t.Errorf("schema: embeds %d profile %+v", embeds, status)
+	}
+	if entries, _ := os.ReadDir(work); len(entries) != 1 {
+		t.Errorf("work dir should hold the one cache file, has %d entries", len(entries))
 	}
 }
 

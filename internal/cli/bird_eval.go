@@ -78,6 +78,7 @@ type birdEvalOptions struct {
 	Batch         bool
 	BudgetUSD     float64
 	LedgerPath    string
+	Privacy       string // column profile privacy mode
 }
 
 func newBirdEvalCommand() *cobra.Command {
@@ -132,6 +133,7 @@ excluded from accuracy instead of being counted as wrong answers.`,
 	cmd.Flags().BoolVar(&opts.Batch, "batch", true, "Send full_schema questions as one Message Batch (half price) when the provider supports it")
 	cmd.Flags().Float64Var(&opts.BudgetUSD, "budget-usd", 5, "Stop before total spend in the ledger passes this many dollars (0 = no limit)")
 	cmd.Flags().StringVar(&opts.LedgerPath, "ledger", "", "Spend ledger shared by all runs (default: spend-ledger.jsonl next to --out)")
+	cmd.Flags().StringVar(&opts.Privacy, "privacy", "samples", "Column profile privacy mode: samples, shape or schema")
 	_ = cmd.MarkFlagRequired("questions")
 	_ = cmd.MarkFlagRequired("db-root")
 	return cmd
@@ -233,7 +235,7 @@ func runBirdEval(opts birdEvalOptions) error {
 			}
 		}
 		for dbID, qs := range pendingByDB {
-			store, cleanup, err := prepareBirdStore(ds, dbID, opts.WorkDir, askClient, rt.Models.Embedding, log)
+			store, cleanup, err := prepareBirdStore(ds, dbID, opts.WorkDir, askClient, rt.Models.Embedding, opts.Privacy, log)
 			if err != nil {
 				return err
 			}
@@ -286,7 +288,7 @@ func runBirdEval(opts birdEvalOptions) error {
 			continue
 		}
 
-		store, cleanup, err := prepareBirdStore(ds, dbID, opts.WorkDir, askClient, rt.Models.Embedding, log)
+		store, cleanup, err := prepareBirdStore(ds, dbID, opts.WorkDir, askClient, rt.Models.Embedding, opts.Privacy, log)
 		if err != nil {
 			return err
 		}

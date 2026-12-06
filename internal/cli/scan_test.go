@@ -165,6 +165,54 @@ func TestScanPipelineIncrementalIntegration(t *testing.T) {
 	}
 }
 
+// scan profiles tables; --privacy overrides the profile, and a changed mode
+// re-profiles tables whose schema did not change.
+func TestScanProfilesColumnsAndPrivacyFlag(t *testing.T) {
+	env := newScanEnv(t)
+	createInitialSchema(t, env.targetDB)
+	applySQL(t, env.targetDB,
+		`INSERT INTO users (id, name, email) VALUES (1, 'Ann', 'ann@x.org'), (2, 'Bob', ''), (3, 'Cy', NULL)`)
+
+	userProfiles := func() map[string]*db.ColumnProfile {
+		t.Helper()
+		storeDB, err := sql.Open("sqlite3", env.storeDBPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer storeDB.Close()
+		tbl, err := db.NewSQLiteStore(storeDB, silentLogger()).GetTableByName("users")
+		if err != nil || tbl == nil {
+			t.Fatalf("users: %v", err)
+		}
+		out := map[string]*db.ColumnProfile{}
+		for _, c := range tbl.Columns {
+			out[c.Name] = c.Profile
+		}
+		return out
+	}
+
+	runScanCommand(t)
+	p := userProfiles()
+	if p["name"] == nil || p["name"].Privacy != db.PrivacySamples || len(p["name"].TopValues) != 3 || p["name"].TableRows != 3 {
+		t.Fatalf("name profile = %+v", p["name"])
+	}
+	if e := p["email"]; e == nil || !e.Masked || e.EmptyFraction == 0 || e.NullFraction == 0 {
+		t.Errorf("email profile = %+v", e)
+	}
+
+	cmd := newScanCommand()
+	if err := cmd.Flags().Set("privacy", "shape"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.RunE(cmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	p = userProfiles()
+	if p["name"] == nil || p["name"].Privacy != db.PrivacyShape || len(p["name"].TopValues) != 0 {
+		t.Errorf("after --privacy shape: %+v", p["name"])
+	}
+}
+
 func newScanEnv(t *testing.T) *scanEnv {
 	t.Helper()
 

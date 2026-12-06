@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/SrabanMondal/text2sql/internal/config"
+	"github.com/SrabanMondal/text2sql/internal/db"
 	"github.com/SrabanMondal/text2sql/internal/llm"
 )
 
@@ -41,6 +42,10 @@ type Runtime struct {
 	EmbeddingBaseURL   string
 	EmbeddingKey       string
 	EmbeddingKeySource string // env var the key came from; "" = no key
+
+	// Privacy is the column-profile privacy mode: db.PrivacySamples (default),
+	// db.PrivacyShape or db.PrivacySchema.
+	Privacy string
 
 	// Meter and Pacer are passed to every client built by ClientConfig.
 	// nil means llm.DefaultMeter / llm.DefaultPacer.
@@ -95,11 +100,17 @@ func ResolveRuntime(p *config.Profile) (*Runtime, error) {
 		return nil, err
 	}
 
+	privacy, err := db.ParsePrivacy(p.Privacy)
+	if err != nil {
+		return nil, fmt.Errorf("profile %q: %w", name, err)
+	}
+
 	rt := &Runtime{
 		DatabaseURL:  dbURL,
 		MetadataPath: metadataPath,
 		Provider:     provider,
 		Models:       models,
+		Privacy:      privacy,
 	}
 
 	switch provider {
