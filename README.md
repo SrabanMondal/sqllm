@@ -64,11 +64,12 @@ sqllm addresses part of this by building and maintaining local schema metadata +
 
 ### LLM Provider Abstraction
 
-- Ollama client (chat + embeddings)
-- OpenRouter client (chat + embeddings)
-- `openai` provider: any OpenAI-compatible endpoint (for example a local router), key read from an environment variable or `.env`
-- `anthropic` provider: Claude through Anthropic's native API (official Go SDK), including Message Batches
-- Embeddings can go to a different provider than chat (`embedding.provider`, for example local Ollama)
+- Two provider kinds:
+  - `openai`: any OpenAI-compatible endpoint (`/chat/completions`, `/embeddings`): OpenRouter (`https://openrouter.ai/api/v1`), a local router, Ollama (`http://localhost:11434/v1`), llama.cpp, vLLM. Key read from an environment variable or `.env`; local servers need none
+  - `anthropic`: Claude through Anthropic's native API (official Go SDK), including Message Batches and prompt caching; no embeddings
+- Chat and embeddings are configured separately (`embedding:` section, always an OpenAI-compatible endpoint)
+- Conversation API (`Converse`) with tool calls and tool results for both kinds
+- Token usage and cost (batch and prompt-cache pricing) counted by an injectable `Meter`; request pacing by a `Pacer`
 - Intent generation is available through the same provider factory path used by ask/enrich
 - Provider selected through runtime profile + llm.NewClient factory
 
@@ -161,7 +162,7 @@ sqllm addresses part of this by building and maintaining local schema metadata +
 - CLI: Cobra, Promptui
 - Databases: PostgreSQL (lib/pq), SQLite (mattn/go-sqlite3)
 - Local metadata: SQLite + optional sqlite-vec
-- LLM providers: Ollama and OpenRouter
+- LLM providers: any OpenAI-compatible endpoint, and Anthropic
 - Serialization/config: YAML (gopkg.in/yaml.v3)
 - Logging: slog + tint
 
@@ -291,13 +292,25 @@ Interactive prompts collect:
 
 - profile name
 - database URL
-- provider (ollama/openrouter)
+- chat provider (openai/anthropic)
 - provider-specific input
-  - ollama.base_url for ollama
-  - openrouter.api_key for openrouter
+  - openai.base_url and openai.api_key_env for openai
+  - anthropic.api_key_env and anthropic.effort for anthropic
+- embedding.base_url and embedding.api_key_env (OpenAI-compatible, default `http://localhost:11434/v1`)
 - models.intent
 - models.sql
 - models.embedding
+
+Example profile (`~/.sqllm/profiles/<name>.yaml`):
+
+    provider: anthropic
+    anthropic: { api_key_env: ANTHROPIC_API_KEY, effort: "" }
+    embedding: { provider: openai, base_url: http://localhost:11434/v1, api_key_env: "" }
+    models: { intent: claude-haiku-5-5, sql: claude-haiku-5-5, embedding: qwen3-embedding:0.6b }
+
+The `ollama` and `openrouter` provider kinds were removed. Rewrite such a profile as
+`provider: openai` with `openai.base_url` set to `http://localhost:11434/v1` (Ollama) or
+`https://openrouter.ai/api/v1` (OpenRouter, key in the variable named by `openai.api_key_env`).
 
 ### Core Commands
 

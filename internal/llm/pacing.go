@@ -2,65 +2,69 @@ package llm
 
 import (
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
-// Process-wide pacing for OpenAI-compatible chat calls, so a long eval stays
-// under a provider's hourly request limit instead of bursting into 429s.
-// Embedding calls to local Ollama are not paced.
-var (
-	paceMu       sync.Mutex
-	paceInterval time.Duration
-	paceNext     time.Time
-	requestCount atomic.Int64
-)
+// Pacer spaces chat requests evenly so a long eval stays under a provider's
+// hourly request limit instead of bursting into 429s. Embedding calls are not
+// paced. The zero value (and a nil *Pacer) does not pace.
+type Pacer struct {
+	mu       sync.Mutex
+	interval time.Duration
+	next     time.Time
+}
 
-// SetMaxRequestsPerHour spaces chat requests evenly so at most n are sent per
-// hour. n <= 0 turns pacing off.
-func SetMaxRequestsPerHour(n int) {
-	paceMu.Lock()
-	defer paceMu.Unlock()
+// NewPacer returns a pacer allowing at most perHour requests per hour
+// (perHour <= 0 = no pacing).
+func NewPacer(perHour int) *Pacer {
+	p := &Pacer{}
+	p.SetMaxRequestsPerHour(perHour)
+	return p
+}
+
+// SetMaxRequestsPerHour changes the limit. n <= 0 turns pacing off.
+func (p *Pacer) SetMaxRequestsPerHour(n int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if n <= 0 {
-		paceInterval = 0
+		p.interval = 0
 		return
 	}
-	paceInterval = time.Hour / time.Duration(n)
+	p.interval = time.Hour / time.Duration(n)
 }
 
-// RequestCount returns how many chat requests have been sent so far.
-func RequestCount() int64 { return requestCount.Load() }
-
-var promptTokens, completionTokens atomic.Int64
-
-func addTokenUsage(prompt, completion int64) {
-	promptTokens.Add(prompt)
-	completionTokens.Add(completion)
-}
-
-// TokenUsage returns the prompt and completion tokens reported by the API so
-// far (0 when the provider does not report usage).
-func TokenUsage() (prompt, completion int64) {
-	return promptTokens.Load(), completionTokens.Load()
-}
-
-func waitForTurn() {
-	paceMu.Lock()
-	interval := paceInterval
+// Wait blocks until the caller may send its next request.
+func (p *Pacer) Wait() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
 	now := time.Now()
 	wait := time.Duration(0)
-	if interval > 0 {
-		if paceNext.After(now) {
-			wait = paceNext.Sub(now)
-			paceNext = paceNext.Add(interval)
+	if p.interval > 0 {
+		if p.next.After(now) {
+			wait = p.next.Sub(now)
+			p.next = p.next.Add(p.interval)
 		} else {
-			paceNext = now.Add(interval)
+			p.next = now.Add(p.interval)
 		}
 	}
-	paceMu.Unlock()
+	p.mu.Unlock()
 
 	if wait > 0 {
 		time.Sleep(wait)
 	}
-	requestCount.Add(1)
+}
+
+// DefaultPacer is used by clients whose Config.Pacer is nil.
+var DefaultPacer = &Pacer{}
+
+// SetMaxRequestsPerHour sets the limit of DefaultPacer. n <= 0 turns pacing off.
+func SetMaxRequestsPerHour(n int) { DefaultPacer.SetMaxRequestsPerHour(n) }
+
+func pacerOrDefault(p *Pacer) *Pacer {
+	if p == nil {
+		return DefaultPacer
+	}
+	return p
 }

@@ -1,0 +1,138 @@
+package runtime
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/SrabanMondal/text2sql/internal/config"
+	"github.com/SrabanMondal/text2sql/internal/llm"
+	"gopkg.in/yaml.v3"
+)
+
+const anthropicProfileYAML = `
+name: claude
+database_url: ./shop.db
+provider: anthropic
+anthropic:
+  api_key_env: ANTHROPIC_API_KEY
+  effort: ""
+embedding:
+  provider: openai
+  base_url: http://localhost:11434/v1
+  api_key_env: ""
+models:
+  intent: claude-haiku-5-5
+  sql: claude-haiku-5-5
+  embedding: qwen3-embedding:0.6b
+`
+
+const openAIProfileYAML = `
+name: router
+database_url: ./shop.db
+provider: openai
+openai:
+  base_url: http://127.0.0.1:31415/v1
+  api_key_env: SQLLM_API_KEY
+embedding:
+  provider: openai
+  base_url: http://localhost:11434/v1
+  api_key_env: ""
+models:
+  intent: some-chat-model
+  sql: some-chat-model
+  embedding: qwen3-embedding:0.6b
+`
+
+func isolateHome(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+}
+
+func parseProfile(t *testing.T, text string) *config.Profile {
+	t.Helper()
+	var p config.Profile
+	if err := yaml.Unmarshal([]byte(text), &p); err != nil {
+		t.Fatal(err)
+	}
+	return &p
+}
+
+func TestResolveAnthropicProfileWithLocalEmbeddings(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("ANTHROPIC_API_KEY", "sk-test")
+
+	rt, err := ResolveRuntime(parseProfile(t, anthropicProfileYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rt.Provider != "anthropic" || rt.AnthropicKey != "sk-test" || rt.EmbeddingBaseURL != "http://localhost:11434/v1" || rt.EmbeddingKey != "" {
+		t.Fatalf("runtime = %+v", rt)
+	}
+	cfg := rt.ClientConfig(rt.Models.SQL, "sys", nil, nil)
+	if cfg.Provider != llm.ProviderAnthropic || cfg.EmbeddingProvider != llm.ProviderOpenAI || cfg.EmbeddingBaseURL != rt.EmbeddingBaseURL {
+		t.Fatalf("config = %+v", cfg)
+	}
+	if _, err := llm.NewClient(cfg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestResolveOpenAIProfile(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("SQLLM_API_KEY", "router-key")
+
+	rt, err := ResolveRuntime(parseProfile(t, openAIProfileYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rt.OpenAIBaseURL != "http://127.0.0.1:31415/v1" || rt.OpenAIKey != "router-key" || rt.OpenAIKeySource != "SQLLM_API_KEY" {
+		t.Fatalf("runtime = %+v", rt)
+	}
+	meter := llm.NewMeter()
+	rt.Meter = meter
+	if cfg := rt.ClientConfig("m", "", nil, nil); cfg.Meter != meter || cfg.APIKey != "router-key" {
+		t.Fatalf("config = %+v", cfg)
+	}
+
+	// A named key variable that is empty is an error.
+	t.Setenv("SQLLM_API_KEY", "")
+	if _, err := ResolveRuntime(parseProfile(t, openAIProfileYAML)); err == nil || !strings.Contains(err.Error(), "SQLLM_API_KEY") {
+		t.Fatalf("want empty-key error, got %v", err)
+	}
+	// No key variable named: a local server with no key is fine.
+	p := parseProfile(t, openAIProfileYAML)
+	p.OpenAI.APIKeyEnv = ""
+	rt, err = ResolveRuntime(p)
+	if err != nil || rt.OpenAIKey != "" {
+		t.Fatalf("keyless openai: rt=%+v err=%v", rt, err)
+	}
+}
+
+func TestResolveRejectsRemovedProvidersWithHint(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("SQLLM_API_KEY", "k")
+
+	for _, old := range []string{"ollama", "openrouter"} {
+		p := parseProfile(t, openAIProfileYAML)
+		p.Provider = old
+		_, err := ResolveRuntime(p)
+		if err == nil || !strings.Contains(err.Error(), "was removed") || !strings.Contains(err.Error(), `provider "openai"`) {
+			t.Errorf("provider %s: got %v", old, err)
+		}
+	}
+
+	p := parseProfile(t, openAIProfileYAML)
+	p.Embedding.Provider = "ollama"
+	p.Embedding.BaseURL = "http://localhost:11434"
+	if _, err := ResolveRuntime(p); err == nil || !strings.Contains(err.Error(), "/v1") {
+		t.Errorf("embedding ollama: got %v", err)
+	}
+
+	p = parseProfile(t, openAIProfileYAML)
+	p.Embedding = config.EmbeddingProfile{}
+	if _, err := ResolveRuntime(p); err == nil || !strings.Contains(err.Error(), "embedding") {
+		t.Errorf("missing embedding: got %v", err)
+	}
+}

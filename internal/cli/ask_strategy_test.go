@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"database/sql"
 	"io"
 	"log/slog"
@@ -260,3 +261,8 @@ func (f *fakeLLM) GenerateWithRetry(model string, prompt string, tools ...llm.To
 func (f *fakeLLM) Embed(string, string) ([]float32, error) { return []float32{1}, nil }
 
 func (f *fakeLLM) GenerateIntent(string, string) (string, float64, error) { return "", 0, nil }
+
+func (f *fakeLLM) Converse(context.Context, llm.ConverseRequest) (*llm.ConverseResponse, error) {
+	f.calls++
+	return &llm.ConverseResponse{Content: []llm.ContentBlock{llm.TextBlock(f.reply)}, StopReason: llm.StopEndTurn}, nil
+}

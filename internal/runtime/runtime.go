@@ -11,32 +11,52 @@ import (
 	"github.com/SrabanMondal/text2sql/internal/llm"
 )
 
-// DefaultAPIKeyEnv is the environment variable read for the openai provider's
-// key when the profile does not name one.
+// DefaultAPIKeyEnv is read for the openai chat provider's key when the
+// profile names no variable. If it is unset too, no key is sent.
 const DefaultAPIKeyEnv = "SQLLM_API_KEY"
+
+// DefaultAnthropicKeyEnv is read for the anthropic provider's key when the
+// profile names no variable.
+const DefaultAnthropicKeyEnv = "ANTHROPIC_API_KEY"
 
 // Models aliases config model settings for runtime consumption.
 type Models = config.Models
 
 // Runtime is the resolved execution configuration used by commands.
 type Runtime struct {
-	DatabaseURL   string
-	MetadataPath  string
-	Provider      string
-	Models        Models
-	OllamaBaseURL string
-	OpenRouterKey string
+	DatabaseURL  string
+	MetadataPath string
+	Provider     string // chat provider: "openai" or "anthropic"
+	Models       Models
 
 	OpenAIBaseURL   string
 	OpenAIKey       string
-	OpenAIKeySource string // name of the env var the key came from
+	OpenAIKeySource string // env var the key came from; "" = no key
 
 	AnthropicKey       string
 	AnthropicKeySource string
 	AnthropicEffort    string
 
-	EmbeddingProvider string // empty = same as Provider
-	EmbeddingBaseURL  string
+	EmbeddingProvider  string // always "openai"
+	EmbeddingBaseURL   string
+	EmbeddingKey       string
+	EmbeddingKeySource string // env var the key came from; "" = no key
+
+	// Meter and Pacer are passed to every client built by ClientConfig.
+	// nil means llm.DefaultMeter / llm.DefaultPacer.
+	Meter *llm.Meter
+	Pacer *llm.Pacer
+}
+
+// readKeyEnv returns the value of the named variable, or an error when a
+// named variable is empty.
+func readKeyEnv(profile, field, envName string) (string, error) {
+	v := strings.TrimSpace(os.Getenv(envName))
+	if v == "" {
+		return "", fmt.Errorf("profile %q: environment variable %s (from %s) is empty; set it, put it in a .env file, or clear %s for a server that needs no key",
+			profile, envName, field, field)
+	}
+	return v, nil
 }
 
 // ResolveRuntime converts a profile into runtime-ready settings.
@@ -52,10 +72,13 @@ func ResolveRuntime(p *config.Profile) (*Runtime, error) {
 	}
 
 	provider := strings.ToLower(strings.TrimSpace(p.Provider))
+	if hint := llm.RemovedProviderHint(provider); hint != "" {
+		return nil, fmt.Errorf("profile %q: %s; edit the profile file or run 'sqllm profile update %s'", name, hint, name)
+	}
 	switch provider {
-	case "ollama", "openrouter", "openai", "anthropic":
+	case "openai", "anthropic":
 	default:
-		return nil, fmt.Errorf("profile %q has unsupported provider %q", name, p.Provider)
+		return nil, fmt.Errorf("profile %q has unsupported provider %q (use openai or anthropic)", name, p.Provider)
 	}
 
 	models := Models{
@@ -73,79 +96,83 @@ func ResolveRuntime(p *config.Profile) (*Runtime, error) {
 	}
 
 	rt := &Runtime{
-		DatabaseURL:       dbURL,
-		MetadataPath:      metadataPath,
-		Provider:          provider,
-		Models:            models,
-		OllamaBaseURL:     strings.TrimSpace(p.Ollama.BaseURL),
-		OpenRouterKey:     strings.TrimSpace(p.OpenRouter.APIKey),
-		OpenAIBaseURL:     strings.TrimSpace(p.OpenAI.BaseURL),
-		EmbeddingProvider: strings.ToLower(strings.TrimSpace(p.Embedding.Provider)),
-		EmbeddingBaseURL:  strings.TrimSpace(p.Embedding.BaseURL),
+		DatabaseURL:  dbURL,
+		MetadataPath: metadataPath,
+		Provider:     provider,
+		Models:       models,
 	}
 
 	switch provider {
-	case "ollama":
-		if rt.OllamaBaseURL == "" {
-			return nil, fmt.Errorf("profile %q requires ollama.base_url for provider ollama", name)
-		}
-	case "openrouter":
-		if rt.OpenRouterKey == "" {
-			return nil, fmt.Errorf("profile %q requires openrouter.api_key for provider openrouter", name)
-		}
 	case "openai":
+		rt.OpenAIBaseURL = strings.TrimSpace(p.OpenAI.BaseURL)
 		if rt.OpenAIBaseURL == "" {
-			return nil, fmt.Errorf("profile %q requires openai.base_url for provider openai", name)
+			return nil, fmt.Errorf("profile %q requires openai.base_url for provider openai (for example %s, or http://localhost:11434/v1 for Ollama)", name, llm.OpenRouterBaseURL)
 		}
-		envName := strings.TrimSpace(p.OpenAI.APIKeyEnv)
-		if envName == "" {
-			envName = DefaultAPIKeyEnv
-		}
-		rt.OpenAIKeySource = envName
-		rt.OpenAIKey = strings.TrimSpace(os.Getenv(envName))
-		if rt.OpenAIKey == "" {
-			return nil, fmt.Errorf("profile %q: environment variable %s is empty; set it or put it in a .env file", name, envName)
+		if envName := strings.TrimSpace(p.OpenAI.APIKeyEnv); envName != "" {
+			key, err := readKeyEnv(name, "openai.api_key_env", envName)
+			if err != nil {
+				return nil, err
+			}
+			rt.OpenAIKey, rt.OpenAIKeySource = key, envName
+		} else if key := strings.TrimSpace(os.Getenv(DefaultAPIKeyEnv)); key != "" {
+			rt.OpenAIKey, rt.OpenAIKeySource = key, DefaultAPIKeyEnv
 		}
 	case "anthropic":
 		envName := strings.TrimSpace(p.Anthropic.APIKeyEnv)
 		if envName == "" {
-			envName = "ANTHROPIC_API_KEY"
+			envName = DefaultAnthropicKeyEnv
 		}
-		rt.AnthropicKeySource = envName
-		rt.AnthropicKey = strings.TrimSpace(os.Getenv(envName))
-		if rt.AnthropicKey == "" {
-			return nil, fmt.Errorf("profile %q: environment variable %s is empty; set it or put it in a .env file", name, envName)
+		key, err := readKeyEnv(name, "anthropic.api_key_env", envName)
+		if err != nil {
+			return nil, err
 		}
+		rt.AnthropicKey, rt.AnthropicKeySource = key, envName
 		rt.AnthropicEffort = strings.ToLower(strings.TrimSpace(p.Anthropic.Effort))
 		switch rt.AnthropicEffort {
 		case "", "low", "medium", "high", "xhigh", "max":
 		default:
 			return nil, fmt.Errorf("profile %q has unsupported anthropic.effort %q", name, p.Anthropic.Effort)
 		}
-		if rt.EmbeddingProvider == "" || rt.EmbeddingProvider == "anthropic" {
-			return nil, fmt.Errorf("profile %q: the anthropic provider has no embeddings; set embedding.provider (for example ollama)", name)
-		}
 	}
 
-	switch rt.EmbeddingProvider {
-	case "", provider:
-		rt.EmbeddingProvider = ""
-	case "ollama":
-		if rt.EmbeddingBaseURL == "" {
-			rt.EmbeddingBaseURL = rt.OllamaBaseURL
-		}
-		if rt.EmbeddingBaseURL == "" {
-			return nil, fmt.Errorf("profile %q requires embedding.base_url for embedding provider ollama", name)
-		}
-	default:
-		return nil, fmt.Errorf("profile %q has unsupported embedding provider %q", name, p.Embedding.Provider)
+	if err := resolveEmbedding(rt, p, name); err != nil {
+		return nil, err
 	}
-
 	return rt, nil
 }
 
+func resolveEmbedding(rt *Runtime, p *config.Profile, name string) error {
+	provider := strings.ToLower(strings.TrimSpace(p.Embedding.Provider))
+	baseURL := strings.TrimSpace(p.Embedding.BaseURL)
+	if hint := llm.RemovedProviderHint(provider); hint != "" {
+		return fmt.Errorf("profile %q: embedding: %s (the base_url needs the /v1 suffix)", name, hint)
+	}
+	if provider == "" && baseURL != "" {
+		provider = "openai"
+	}
+	switch provider {
+	case "openai":
+	case "":
+		return fmt.Errorf("profile %q requires an embedding section: embedding.provider: openai and embedding.base_url (for example http://localhost:11434/v1 for Ollama)", name)
+	default:
+		return fmt.Errorf("profile %q has unsupported embedding.provider %q (only openai, an OpenAI-compatible /embeddings endpoint)", name, p.Embedding.Provider)
+	}
+	if baseURL == "" {
+		return fmt.Errorf("profile %q requires embedding.base_url (for example http://localhost:11434/v1 for Ollama)", name)
+	}
+	rt.EmbeddingProvider, rt.EmbeddingBaseURL = provider, baseURL
+	if envName := strings.TrimSpace(p.Embedding.APIKeyEnv); envName != "" {
+		key, err := readKeyEnv(name, "embedding.api_key_env", envName)
+		if err != nil {
+			return err
+		}
+		rt.EmbeddingKey, rt.EmbeddingKeySource = key, envName
+	}
+	return nil
+}
+
 // ClientConfig builds the llm.Config for one model and system prompt, with
-// the provider, endpoint, key and embedding routing taken from the runtime.
+// the provider, endpoints, keys, meter and pacer taken from the runtime.
 func (rt *Runtime) ClientConfig(model, systemPrompt string, httpClient *http.Client, log *slog.Logger) llm.Config {
 	cfg := llm.Config{
 		Provider:          llm.Provider(rt.Provider),
@@ -155,12 +182,11 @@ func (rt *Runtime) ClientConfig(model, systemPrompt string, httpClient *http.Cli
 		Log:               log,
 		EmbeddingProvider: llm.Provider(rt.EmbeddingProvider),
 		EmbeddingBaseURL:  rt.EmbeddingBaseURL,
+		EmbeddingAPIKey:   rt.EmbeddingKey,
+		Meter:             rt.Meter,
+		Pacer:             rt.Pacer,
 	}
 	switch rt.Provider {
-	case "ollama":
-		cfg.BaseURL = rt.OllamaBaseURL
-	case "openrouter":
-		cfg.APIKey = rt.OpenRouterKey
 	case "openai":
 		cfg.BaseURL = rt.OpenAIBaseURL
 		cfg.APIKey = rt.OpenAIKey
