@@ -149,9 +149,6 @@ func RunAskPipeline(input AskPipelineInput) (*AskPipelineResult, error) {
 	defer targetDB.Close()
 
 	generationModel := input.Runtime.Models.SQL
-	if llm.Provider(input.Runtime.Provider) == llm.ProviderOpenRouter {
-		log.Info("using OpenRouter for SQL generation", "model", generationModel)
-	}
 	log.Info("received query", "query", input.Query, "mode", mode)
 
 	finalSQL, iterationCount, retrievedTables, err := generateSQLForMode(mode, input, generationModel, log)

@@ -98,27 +98,31 @@ func newProfileCurrentCommand() *cobra.Command {
 			fmt.Printf("Intent Model   : %s\n", rt.Models.Intent)
 			fmt.Printf("SQL Model      : %s\n", rt.Models.SQL)
 			fmt.Printf("Embedding Model: %s\n", rt.Models.Embedding)
-			if rt.Provider == "ollama" {
-				fmt.Printf("Ollama URL     : %s\n", rt.OllamaBaseURL)
-			}
-			if rt.Provider == "openrouter" {
-				if strings.TrimSpace(rt.OpenRouterKey) == "" {
-					fmt.Println("OpenRouter Key : [not set]")
-				} else {
-					fmt.Println("OpenRouter Key : [set]")
+			switch rt.Provider {
+			case "openai":
+				fmt.Printf("Chat URL       : %s\n", rt.OpenAIBaseURL)
+				fmt.Printf("Chat API Key   : %s\n", keySourceLabel(rt.OpenAIKeySource))
+			case "anthropic":
+				fmt.Printf("Chat API Key   : %s\n", keySourceLabel(rt.AnthropicKeySource))
+				effort := rt.AnthropicEffort
+				if effort == "" {
+					effort = "model default"
 				}
+				fmt.Printf("Effort         : %s\n", effort)
 			}
-			if rt.Provider == "openai" {
-				fmt.Printf("OpenAI URL     : %s\n", rt.OpenAIBaseURL)
-				fmt.Printf("API Key        : [set from %s]\n", rt.OpenAIKeySource)
-			}
-			if rt.EmbeddingProvider != "" {
-				fmt.Printf("Embeddings     : %s at %s\n", rt.EmbeddingProvider, rt.EmbeddingBaseURL)
-			}
+			fmt.Printf("Embeddings     : %s at %s\n", rt.EmbeddingProvider, rt.EmbeddingBaseURL)
+			fmt.Printf("Embeddings Key : %s\n", keySourceLabel(rt.EmbeddingKeySource))
 
 			return nil
 		},
 	}
+}
+
+func keySourceLabel(envName string) string {
+	if strings.TrimSpace(envName) == "" {
+		return "[none]"
+	}
+	return "[set from " + envName + "]"
 }
 
 func newProfileUpdateCommand() *cobra.Command {

@@ -190,9 +190,13 @@ func newScanEnv(t *testing.T) *scanEnv {
 	profile := &config.Profile{
 		Name:        "test",
 		DatabaseURL: targetDBPath,
-		Provider:    "ollama",
-		Ollama: config.OllamaProfile{
-			BaseURL: "http://localhost:11434",
+		Provider:    "openai",
+		OpenAI: config.OpenAIProfile{
+			BaseURL: "http://localhost:11434/v1",
+		},
+		Embedding: config.EmbeddingProfile{
+			Provider: "openai",
+			BaseURL:  "http://localhost:11434/v1",
 		},
 		Models: config.Models{
 			Intent:    "llama3.1",
