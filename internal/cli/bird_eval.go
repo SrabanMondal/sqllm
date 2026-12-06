@@ -47,6 +47,7 @@ type birdCaseResult struct {
 	Iterations      int      `json:"iterations"`
 	ToolCalls       []string `json:"tool_calls,omitempty"`
 	RetrievedTables []string `json:"retrieved_tables,omitempty"`
+	ContextTokens   int      `json:"context_tokens,omitempty"` // estimated schema-context tokens (routed, full_schema)
 	LLMRequests      int64    `json:"llm_requests"`
 	PromptTokens     int64    `json:"prompt_tokens"`
 	CompletionTokens int64    `json:"completion_tokens"`
@@ -78,6 +79,8 @@ type birdEvalOptions struct {
 	Batch         bool
 	BudgetUSD     float64
 	LedgerPath    string
+	Profiles      bool
+	ContextBudget int
 }
 
 func newBirdEvalCommand() *cobra.Command {
@@ -132,6 +135,8 @@ excluded from accuracy instead of being counted as wrong answers.`,
 	cmd.Flags().BoolVar(&opts.Batch, "batch", true, "Send full_schema questions as one Message Batch (half price) when the provider supports it")
 	cmd.Flags().Float64Var(&opts.BudgetUSD, "budget-usd", 5, "Stop before total spend in the ledger passes this many dollars (0 = no limit)")
 	cmd.Flags().StringVar(&opts.LedgerPath, "ledger", "", "Spend ledger shared by all runs (default: spend-ledger.jsonl next to --out)")
+	cmd.Flags().BoolVar(&opts.Profiles, "profiles", true, "Show column profiles (values, ranges, NULL shares) in the schema context of routed and full_schema")
+	cmd.Flags().IntVar(&opts.ContextBudget, "context-budget", DefaultContextBudget, "Schema-context budget in estimated tokens for routed mode: the whole schema when it fits, else the most relevant tables")
 	_ = cmd.MarkFlagRequired("questions")
 	_ = cmd.MarkFlagRequired("db-root")
 	return cmd
@@ -222,6 +227,7 @@ func runBirdEval(opts birdEvalOptions) error {
 	// Batch path: every pending full_schema question goes out as one Message
 	// Batch before the per-question loop; the loop then repairs and scores.
 	batchResults := map[int]llm.BatchResult{}
+	batchCtxTokens := map[int]int{}
 	useBatch := false
 	if gen, ok := llm.AsBatchGenerator(plainClient); ok && opts.Batch && containsMode(opts.Modes, AskModeFullSchema) {
 		prompts := map[int]string{}
@@ -238,12 +244,13 @@ func runBirdEval(opts birdEvalOptions) error {
 				return err
 			}
 			for _, q := range qs {
-				p, _, err := buildFullSchemaPrompt(birdPrompt(q, opts.Evidence), store)
+				p, _, ctxTok, err := buildFullSchemaPrompt(birdPrompt(q, opts.Evidence), store, opts.Profiles)
 				if err != nil {
 					cleanup()
 					return err
 				}
 				prompts[birdQID(q)] = p
+				batchCtxTokens[birdQID(q)] = ctxTok
 			}
 			cleanup()
 		}
@@ -355,6 +362,7 @@ func runBirdEval(opts birdEvalOptions) error {
 					res.LLMRequests = 1
 					res.CostUSD = br.CostUSD
 					res.Iterations = 1
+					res.ContextTokens = batchCtxTokens[qid]
 					batchSQL := ""
 					if br.Response != nil {
 						batchSQL = cleanSQL(br.Response.Content)
@@ -383,6 +391,9 @@ func runBirdEval(opts birdEvalOptions) error {
 						Trace:        trace,
 						Log:          log,
 						Mode:         mode,
+						// Phase 1: budget-routed context and profiles.
+						ContextBudget:  opts.ContextBudget,
+						RenderProfiles: opts.Profiles,
 					})
 					res.ToolCalls, _, _ = summarizeTrace(trace)
 					res.Iterations = len(trace.Iterations)
@@ -403,6 +414,9 @@ func runBirdEval(opts birdEvalOptions) error {
 				if result != nil {
 					res.PredSQL = result.FinalSQL
 					res.RetrievedTables = result.RetrievedTables
+					if result.ContextTokens > 0 {
+						res.ContextTokens = result.ContextTokens
+					}
 					if result.IterationCount > 0 {
 						res.Iterations = result.IterationCount
 					}

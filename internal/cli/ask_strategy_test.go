@@ -81,7 +81,7 @@ func TestStrategyRegistryMatchesNames(t *testing.T) {
 			t.Errorf("registry key %q holds strategy named %q", name, s.Name())
 		}
 	}
-	if got := strings.Join(AskModeNames(), ","); got != "full_schema,legacy_agent,legacy_no_agent,legacy_single_shot" {
+	if got := strings.Join(AskModeNames(), ","); got != "full_schema,legacy_agent,legacy_no_agent,legacy_single_shot,routed" {
 		t.Errorf("AskModeNames() = %s", got)
 	}
 	s, err := lookupStrategy("")

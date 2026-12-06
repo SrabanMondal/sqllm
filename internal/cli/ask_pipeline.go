@@ -20,7 +20,7 @@ type AskPipelineInput struct {
 	AskClient       llm.Client
 	RepairClient    llm.Client
 	// PlainClient serves the no-tool modes (legacy_single_shot,
-	// legacy_no_agent, full_schema) with a system prompt that does not
+	// legacy_no_agent, full_schema, routed) with a system prompt that does not
 	// mention tools. Falls back to AskClient when nil.
 	PlainClient     llm.Client
 	EnableExecution bool
@@ -29,6 +29,12 @@ type AskPipelineInput struct {
 	// Mode selects the strategy; empty means DefaultAskMode. Deprecated
 	// names are accepted.
 	Mode AskPipelineMode
+	// ContextBudget is the schema-context budget in estimated tokens for the
+	// routed mode; 0 means DefaultContextBudget.
+	ContextBudget int
+	// RenderProfiles adds column profiles (values, ranges, NULL shares) to
+	// the schema context of the routed and full_schema modes.
+	RenderProfiles bool
 }
 
 func (in AskPipelineInput) plainClient() llm.Client {
@@ -54,6 +60,9 @@ type AskPipelineResult struct {
 	IterationCount  int
 	DBType          string
 	RetrievedTables []string
+	// ContextTokens is the estimated size of the schema context sent (0 when
+	// the mode does not report it).
+	ContextTokens int
 }
 
 // AskIterationTrace captures one ask loop iteration for optional evaluation.
@@ -140,6 +149,7 @@ func RunAskPipeline(input AskPipelineInput) (*AskPipelineResult, error) {
 		IterationCount:  gen.Iterations,
 		DBType:          dbType,
 		RetrievedTables: gen.RetrievedTables,
+		ContextTokens:   gen.ContextTokens,
 	}
 
 	if !input.EnableExecution {
@@ -369,23 +379,28 @@ func (legacyNoAgentStrategy) Generate(input AskPipelineInput, generationModel st
 
 // buildFullSchemaPrompt puts the question and every table's full schema in
 // one prompt. Shared by full_schema mode and the batch path of bird-eval.
-func buildFullSchemaPrompt(query string, store db.Store) (string, []string, error) {
+// renderProfiles adds column profiles. It also returns the sorted table names
+// and the estimated tokens of the schema context (everything after the
+// question).
+func buildFullSchemaPrompt(query string, store db.Store, renderProfiles bool) (string, []string, int, error) {
 	tables, err := store.GetTables()
 	if err != nil {
-		return "", nil, fmt.Errorf("failed to load schema for full_schema mode: %w", err)
+		return "", nil, 0, fmt.Errorf("failed to load schema for full_schema mode: %w", err)
 	}
 
-	var b strings.Builder
-	b.WriteString(query)
-	b.WriteString("\n\nDatabase schema (all tables):\n")
+	intentOf := intentsFromTables(tables)
+	opt := tableRenderOptions{Profiles: renderProfiles}
+	var ctx strings.Builder
+	ctx.WriteString("Database schema (all tables):\n")
 	names := make([]string, 0, len(tables))
 	for _, t := range tables {
-		b.WriteString(buildFullTableContext(t, store))
-		b.WriteString("\n")
+		ctx.WriteString(renderTableContext(t, intentOf, opt))
+		ctx.WriteString("\n")
 		names = append(names, strings.ToLower(strings.TrimSpace(t.TableName)))
 	}
 	sort.Strings(names)
-	return b.String(), names, nil
+	schema := ctx.String()
+	return query + "\n\n" + schema, names, estimateTokens(schema), nil
 }
 
 // fullSchemaStrategy puts every table's full schema in one prompt: the eval
@@ -395,7 +410,7 @@ type fullSchemaStrategy struct{}
 func (fullSchemaStrategy) Name() AskPipelineMode { return AskModeFullSchema }
 
 func (fullSchemaStrategy) Generate(input AskPipelineInput, generationModel string, _ *slog.Logger) (Generation, error) {
-	prompt, names, err := buildFullSchemaPrompt(input.Query, input.Store)
+	prompt, names, ctxTokens, err := buildFullSchemaPrompt(input.Query, input.Store, input.RenderProfiles)
 	if err != nil {
 		return Generation{}, err
 	}
@@ -414,7 +429,7 @@ func (fullSchemaStrategy) Generate(input AskPipelineInput, generationModel strin
 	}
 	iterTrace.ProducedSQL = true
 	appendAskIterationTrace(input.Trace, iterTrace)
-	return Generation{SQL: finalSQL, Iterations: 1, RetrievedTables: names}, nil
+	return Generation{SQL: finalSQL, Iterations: 1, RetrievedTables: names, ContextTokens: ctxTokens}, nil
 }
 
 func buildNoAgentPrompt(query string, store db.Store) (string, error) {

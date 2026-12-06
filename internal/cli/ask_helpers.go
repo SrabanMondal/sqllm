@@ -19,40 +19,20 @@ const (
 
 // ---------- context builders ----------
 
-// buildFullTableContext renders one table with full columns and FK details.
+// buildFullTableContext renders one table with full columns and FK details,
+// in the legacy format (no profiles). Used by the legacy_* modes.
 func buildFullTableContext(t db.TableSchema, store db.Store) string {
-	var b strings.Builder
-	b.WriteString(fmt.Sprintf("-- Table: %s\n", t.TableName))
-	if t.Intent != "" {
-		b.WriteString(fmt.Sprintf("Intent: %s\n", oneLine(t.Intent)))
-	}
+	return renderTableContext(t, storeIntents(store), tableRenderOptions{})
+}
 
-	b.WriteString("Columns:\n")
-	for _, col := range t.Columns {
-		line := fmt.Sprintf("  - %s (%s)", col.Name, col.Type)
-		if hint := strings.TrimSpace(col.SemanticHint); hint != "" {
-			line += fmt.Sprintf(" // %s", oneLine(hint))
+// storeIntents looks referenced tables' intents up in the store.
+func storeIntents(store db.Store) intentLookup {
+	return func(name string) string {
+		if ref, err := store.GetTableByName(name); err == nil && ref != nil {
+			return ref.Intent
 		}
-		if col.PrimaryKey {
-			line += " PK"
-		}
-		if col.IsForeignKey {
-			line += fmt.Sprintf(" FK→%s.%s", col.RefTable, col.RefColumn)
-		}
-		b.WriteString(line + "\n")
+		return ""
 	}
-
-	if len(t.ForeignKeys) > 0 {
-		b.WriteString("Foreign Keys:\n")
-		for _, fk := range t.ForeignKeys {
-			refIntent := "unknown"
-			if ref, err := store.GetTableByName(fk.ToTable); err == nil && ref != nil && ref.Intent != "" {
-				refIntent = oneLine(ref.Intent)
-			}
-			b.WriteString(fmt.Sprintf("  - %s → %s.%s (Intent: %s)\n", fk.FromColumn, fk.ToTable, fk.ToColumn, refIntent))
-		}
-	}
-	return b.String()
 }
 
 // buildPartialTableContext renders one table with only name, intent, and FK table intents.

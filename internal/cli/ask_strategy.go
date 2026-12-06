@@ -22,6 +22,10 @@ const (
 	// AskModeFullSchema puts every table's full schema in one prompt, with
 	// no retrieval and no tools: the standard baseline for small schemas.
 	AskModeFullSchema AskPipelineMode = "full_schema"
+	// AskModeRouted sends the whole schema when it fits the context budget,
+	// otherwise the most relevant tables in full up to the budget; one call,
+	// no tools.
+	AskModeRouted AskPipelineMode = "routed"
 
 	// DefaultAskMode is used when no mode is given.
 	DefaultAskMode = AskModeLegacyAgent
@@ -33,6 +37,9 @@ type Generation struct {
 	SQL             string
 	Iterations      int
 	RetrievedTables []string
+	// ContextTokens is the estimated size of the schema context sent
+	// (estimateTokens); 0 when the strategy does not report it.
+	ContextTokens int
 }
 
 // Strategy is one way of turning a question into SQL. Each pipeline mode is
@@ -48,6 +55,7 @@ var strategies = registerStrategies(
 	legacySingleShotStrategy{},
 	legacyNoAgentStrategy{},
 	fullSchemaStrategy{},
+	routedStrategy{},
 )
 
 // deprecatedModeAliases maps old mode names (still found in result files and
