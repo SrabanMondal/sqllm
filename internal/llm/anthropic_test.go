@@ -159,8 +159,8 @@ func TestAnthropicConverseToolRoundTrip(t *testing.T) {
 	if first.StopReason != StopToolUse {
 		t.Errorf("stop reason = %q", first.StopReason)
 	}
-	if len(first.Content) != 2 || first.Text() != "Checking columns." {
-		t.Fatalf("content (thinking must be dropped) = %+v", first.Content)
+	if len(first.Content) != 3 || first.Content[0].Type != BlockThinking || first.Text() != "Checking columns." {
+		t.Fatalf("content (thinking kept first, out of Text) = %+v", first.Content)
 	}
 	uses := first.ToolUses()
 	if len(uses) != 1 || uses[0].ID != "toolu_abc" || uses[0].Name != "fetch_table_by_name" || uses[0].Input["table"] != "orders" {

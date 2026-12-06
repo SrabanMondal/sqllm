@@ -209,6 +209,9 @@ func toOpenAIMessages(system string, msgs []Message) ([]openAIMessage, error) {
 					tc.Function.Name = b.Name
 					tc.Function.Arguments = argsText
 					msg.ToolCalls = append(msg.ToolCalls, tc)
+				case BlockThinking:
+					// Another provider's opaque reasoning: chat completions
+					// has no place for it.
 				default:
 					return nil, fmt.Errorf("message %d: block type %q is not allowed in an assistant message", i, b.Type)
 				}

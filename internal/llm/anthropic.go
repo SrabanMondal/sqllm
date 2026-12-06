@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -110,6 +111,12 @@ func toAnthropicMessages(msgs []Message) ([]anthropic.MessageParam, error) {
 				blocks = append(blocks, anthropic.NewToolUseBlock(b.ID, input, b.Name))
 			case BlockToolResult:
 				blocks = append(blocks, anthropic.NewToolResultBlock(b.ToolUseID, b.Content, b.IsError))
+			case BlockThinking:
+				p, err := thinkingParam(b.Raw)
+				if err != nil {
+					return nil, fmt.Errorf("message %d: %w", i, err)
+				}
+				blocks = append(blocks, p)
 			default:
 				return nil, fmt.Errorf("message %d: unsupported content block type %q", i, b.Type)
 			}
@@ -163,8 +170,26 @@ func anthropicUsage(u anthropic.Usage) Usage {
 	}
 }
 
+// thinkingParam rebuilds a thinking or redacted_thinking block from the raw
+// JSON the API returned, through the SDK's own response-to-param conversion,
+// so the signature (or redacted data) and the thinking text, even when
+// empty, go back unchanged.
+func thinkingParam(raw []byte) (anthropic.ContentBlockParamUnion, error) {
+	var block anthropic.ContentBlockUnion
+	if err := json.Unmarshal(raw, &block); err != nil {
+		return anthropic.ContentBlockParamUnion{}, fmt.Errorf("invalid thinking block: %w", err)
+	}
+	switch block.AsAny().(type) {
+	case anthropic.ThinkingBlock, anthropic.RedactedThinkingBlock:
+		return block.ToParam(), nil
+	default:
+		return anthropic.ContentBlockParamUnion{}, fmt.Errorf("thinking block holds type %q", block.Type)
+	}
+}
+
 // fromAnthropicMessage turns a Claude message into a provider-neutral
-// response: text and tool_use blocks kept, thinking ignored, refusal an error.
+// response: text, tool_use and thinking / redacted_thinking blocks kept in
+// their original order (thinking as opaque raw JSON), refusal an error.
 func fromAnthropicMessage(msg *anthropic.Message) (*ConverseResponse, error) {
 	if msg.StopReason == anthropic.StopReasonRefusal {
 		return nil, fmt.Errorf("model refused the request (category %q)", msg.StopDetails.Category)
@@ -172,6 +197,12 @@ func fromAnthropicMessage(msg *anthropic.Message) (*ConverseResponse, error) {
 	out := &ConverseResponse{StopReason: string(msg.StopReason), Usage: anthropicUsage(msg.Usage)}
 	for _, block := range msg.Content {
 		switch b := block.AsAny().(type) {
+		case anthropic.ThinkingBlock, anthropic.RedactedThinkingBlock:
+			raw := block.RawJSON()
+			if raw == "" {
+				return nil, fmt.Errorf("thinking block of type %q has no raw JSON", block.Type)
+			}
+			out.Content = append(out.Content, ContentBlock{Type: BlockThinking, Raw: json.RawMessage(raw)})
 		case anthropic.TextBlock:
 			out.Content = append(out.Content, TextBlock(b.Text))
 		case anthropic.ToolUseBlock:

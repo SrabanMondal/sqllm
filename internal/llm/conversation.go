@@ -2,7 +2,9 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 )
 
@@ -21,6 +23,11 @@ const (
 	BlockText       BlockType = "text"
 	BlockToolUse    BlockType = "tool_use"
 	BlockToolResult BlockType = "tool_result"
+	// BlockThinking is a provider's reasoning block (Anthropic: thinking or
+	// redacted_thinking). It is opaque: keep it in the history exactly as
+	// returned, in its original position, and never edit it. Providers that
+	// cannot accept it skip it.
+	BlockThinking BlockType = "thinking"
 )
 
 // Provider-neutral stop reasons. Anthropic's values pass through unchanged;
@@ -36,6 +43,7 @@ const (
 //   - text: Text
 //   - tool_use (assistant): ID, Name, Input
 //   - tool_result (user): ToolUseID, Content, IsError
+//   - thinking (assistant): Raw
 type ContentBlock struct {
 	Type BlockType
 
@@ -48,6 +56,10 @@ type ContentBlock struct {
 	ToolUseID string
 	Content   string
 	IsError   bool
+
+	// Raw is the provider's own JSON for an opaque block (thinking): sent
+	// back unchanged so signatures stay valid. Do not inspect or modify it.
+	Raw json.RawMessage
 }
 
 // TextBlock builds a text block.
@@ -123,15 +135,24 @@ func (r *ConverseResponse) ToolUses() []ContentBlock {
 	return out
 }
 
-// converser is the one call each provider implements; the single-turn
-// methods are built on it.
-type converser interface {
+// Converser is the one call each provider implements; the single-turn
+// methods are built on it. Every ChatModel is a Converser.
+type Converser interface {
 	Converse(ctx context.Context, req ConverseRequest) (*ConverseResponse, error)
+}
+
+// ConverseWithRetry is c.Converse with the same transient-error retry and
+// backoff as GenerateWithRetry (HTTP 429, 5xx including 529 overloaded,
+// timeouts). It stops early when ctx is done. log may be nil.
+func ConverseWithRetry(ctx context.Context, c Converser, req ConverseRequest, log *slog.Logger) (*ConverseResponse, error) {
+	return withRetry(ctx, "converse", log, func() (*ConverseResponse, error) {
+		return c.Converse(ctx, req)
+	})
 }
 
 // singleTurn sends one system + user turn and returns sqllm's normalized
 // response (text joined, tool_use blocks as tool calls).
-func singleTurn(c converser, model, system, prompt string, tools []ToolDefinition) (*LLMResponse, error) {
+func singleTurn(c Converser, model, system, prompt string, tools []ToolDefinition) (*LLMResponse, error) {
 	resp, err := c.Converse(context.Background(), ConverseRequest{
 		Model:    model,
 		System:   system,
@@ -150,7 +171,7 @@ func singleTurn(c converser, model, system, prompt string, tools []ToolDefinitio
 
 // singleTurnIntent sends prompt under the intent system prompt and parses
 // intent + confidence.
-func singleTurnIntent(c converser, model, prompt string) (string, float64, error) {
+func singleTurnIntent(c Converser, model, prompt string) (string, float64, error) {
 	resp, err := singleTurn(c, model, IntentSystemPrompt, prompt, nil)
 	if err != nil {
 		return "", 0, err

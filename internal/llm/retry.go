@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,11 +18,26 @@ const (
 	retryJitterFraction   = 0.20
 )
 
+// retryDelay is the backoff before retry attempt+1; tests shorten it.
+var retryDelay = computeRetryDelay
+
 func generateWithRetry(
 	provider string,
 	log *slog.Logger,
 	run func() (*LLMResponse, error),
 ) (*LLMResponse, error) {
+	return withRetry(context.Background(), provider, log, run)
+}
+
+// withRetry runs run until it succeeds, fails with a non-transient error, or
+// maxLLMGenerateRetries retries are used. A done ctx ends the wait early.
+func withRetry[T any](
+	ctx context.Context,
+	provider string,
+	log *slog.Logger,
+	run func() (T, error),
+) (T, error) {
+	var zero T
 	var lastErr error
 	logger := resolveLogger(log)
 
@@ -32,15 +48,15 @@ func generateWithRetry(
 		}
 		lastErr = err
 
-		if !isTransientLLMError(err) {
-			return nil, err
+		if !isTransientLLMError(err) || ctx.Err() != nil {
+			return zero, err
 		}
 
 		if attempt == maxLLMGenerateRetries {
 			break
 		}
 
-		delay := computeRetryDelay(attempt)
+		delay := retryDelay(attempt)
 		logger.Warn(
 			"transient LLM error; retrying",
 			"provider", provider,
@@ -49,10 +65,16 @@ func generateWithRetry(
 			"delay_ms", delay.Milliseconds(),
 			"error", err,
 		)
-		time.Sleep(delay)
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return zero, fmt.Errorf("LLM request canceled while retrying: %w (last error: %v)", ctx.Err(), lastErr)
+		case <-timer.C:
+		}
 	}
 
-	return nil, fmt.Errorf("LLM request failed after %d retries: %w", maxLLMGenerateRetries, lastErr)
+	return zero, fmt.Errorf("LLM request failed after %d retries: %w", maxLLMGenerateRetries, lastErr)
 }
 
 func computeRetryDelay(attempt int) time.Duration {
