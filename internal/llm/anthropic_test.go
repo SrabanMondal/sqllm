@@ -42,7 +42,7 @@ func fakeAnthropic(t *testing.T) (*httptest.Server, *[]map[string]any) {
 			w.Header().Set("Content-Type", "application/x-jsonl")
 			lines := []string{
 				`{"custom_id":"q2","result":{"type":"errored","error":{"type":"error","error":{"type":"overloaded_error","message":"busy"}}}}`,
-				`{"custom_id":"q1","result":{"type":"succeeded","message":{"id":"m","type":"message","role":"assistant","model":"claude-haiku-5-5","content":[{"type":"text","text":"SELECT 1"}],"stop_reason":"end_turn","usage":{"input_tokens":2000000,"output_tokens":0}}}}`,
+				`{"custom_id":"q1","result":{"type":"succeeded","message":{"id":"m","type":"message","role":"assistant","model":"claude-haiku-5-5","content":[{"type":"text","text":"SELECT 1"}],"stop_reason":"end_turn","usage":{"input_tokens":20000,"output_tokens":0}}}}`,
 			}
 			_, _ = w.Write([]byte(strings.Join(lines, "\n") + "\n"))
 		default:
@@ -98,9 +98,9 @@ func TestAnthropicBatchMatchesByCustomIDAndPricesAtHalf(t *testing.T) {
 	if r := res["q1"]; r.Err != nil || r.Response.Content != "SELECT 1" {
 		t.Fatalf("q1 = %+v", r)
 	}
-	// 2M input tokens at $0.10/M, halved for batch = $0.10
-	if got := res["q1"].CostUSD; got < 0.0999 || got > 0.1001 {
-		t.Errorf("q1 batch cost = %v, want 0.10", got)
+	// 20K input tokens at $0.10/M, halved for batch = $0.001
+	if got := res["q1"].CostUSD; got < 0.000999 || got > 0.001001 {
+		t.Errorf("q1 batch cost = %v, want 0.001", got)
 	}
 	if r := res["q2"]; r.Err == nil || !strings.Contains(r.Err.Error(), "LLM API request failed") {
 		t.Fatalf("q2 should be a provider error, got %+v", r)

@@ -44,11 +44,12 @@ func batchCustomID(qid int) string { return "q" + strconv.Itoa(qid) }
 // estimateBatchCost guesses a batch's price before it is sent: about 3.5
 // characters per input token, plus an allowance for output and thinking.
 func estimateBatchCost(model string, prompts []string, outputPerItem int64) float64 {
-	var in int64
+	total := 0.0
 	for _, p := range prompts {
-		in += int64(len(p))/3 + 1
+		// priced per request: the long-context tier depends on each prompt's size
+		total += llm.EstimateCost(model, int64(len(p))/3+1, outputPerItem, true)
 	}
-	return llm.EstimateCost(model, in, outputPerItem*int64(len(prompts)), true)
+	return total
 }
 
 // runFullSchemaBatch sends every pending full_schema prompt as one Message
