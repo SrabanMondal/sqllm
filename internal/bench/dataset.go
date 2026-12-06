@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	_ "github.com/SrabanMondal/text2sql/internal/db" // registers the SQLite driver
@@ -37,45 +38,74 @@ type Dataset interface {
 // ---------- BIRD ----------
 
 // BIRD adapts BIRD Mini-Dev: a JSONL question file and dev_databases/<db>/<db>.sqlite.
+// Question IDs are BIRD's integer question_id written in decimal.
 type BIRD struct {
 	QuestionsPath string // mini_dev_sqlite.jsonl
 	DBRoot        string // dev_databases
+	// DescRoot holds BIRD's description CSVs (<DescRoot>/<db>/database_description).
+	// Empty means DBRoot. Padded benchmark levels live elsewhere and point
+	// this back to the original BIRD folder.
+	DescRoot string
 }
 
 func (BIRD) Name() string { return "bird" }
 
-func (b BIRD) Questions() ([]Question, error) {
-	f, err := os.Open(b.QuestionsPath)
-	if err != nil {
-		return nil, fmt.Errorf("bird questions: %w", err)
-	}
-	defer f.Close()
+// birdRecord is one line of mini_dev_sqlite.jsonl.
+type birdRecord struct {
+	QuestionID int    `json:"question_id"`
+	DBID       string `json:"db_id"`
+	Question   string `json:"question"`
+	Evidence   string `json:"evidence"`
+	SQL        string `json:"SQL"`
+	Difficulty string `json:"difficulty"`
+}
 
-	var out []Question
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1024*1024), 16*1024*1024)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
+// Questions reads a JSONL file (one question per line) or a JSON array.
+// Every question must have db_id, question and SQL.
+func (b BIRD) Questions() ([]Question, error) {
+	data, err := os.ReadFile(b.QuestionsPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read questions file: %w", err)
+	}
+
+	trimmed := strings.TrimSpace(string(data))
+	var raw []birdRecord
+	if strings.HasPrefix(trimmed, "[") {
+		if err := json.Unmarshal([]byte(trimmed), &raw); err != nil {
+			return nil, fmt.Errorf("failed to parse questions JSON array: %w", err)
 		}
-		var raw struct {
-			QuestionID int    `json:"question_id"`
-			DBID       string `json:"db_id"`
-			Question   string `json:"question"`
-			Evidence   string `json:"evidence"`
-			SQL        string `json:"SQL"`
-			Difficulty string `json:"difficulty"`
+	} else {
+		sc := bufio.NewScanner(strings.NewReader(trimmed))
+		sc.Buffer(make([]byte, 1024*1024), 16*1024*1024)
+		line := 0
+		for sc.Scan() {
+			line++
+			text := strings.TrimSpace(sc.Text())
+			if text == "" {
+				continue
+			}
+			var r birdRecord
+			if err := json.Unmarshal([]byte(text), &r); err != nil {
+				return nil, fmt.Errorf("questions line %d: %w", line, err)
+			}
+			raw = append(raw, r)
 		}
-		if err := json.Unmarshal([]byte(line), &raw); err != nil {
-			return nil, fmt.Errorf("bird questions: %w", err)
+		if err := sc.Err(); err != nil {
+			return nil, err
+		}
+	}
+
+	out := make([]Question, 0, len(raw))
+	for i, r := range raw {
+		if strings.TrimSpace(r.DBID) == "" || strings.TrimSpace(r.Question) == "" || strings.TrimSpace(r.SQL) == "" {
+			return nil, fmt.Errorf("question %d (index %d) is missing db_id, question or SQL", r.QuestionID, i)
 		}
 		out = append(out, Question{
-			ID: fmt.Sprint(raw.QuestionID), DBID: raw.DBID, Text: raw.Question,
-			Evidence: raw.Evidence, GoldSQL: raw.SQL, Difficulty: raw.Difficulty,
+			ID: strconv.Itoa(r.QuestionID), DBID: r.DBID, Text: r.Question,
+			Evidence: r.Evidence, GoldSQL: r.SQL, Difficulty: r.Difficulty,
 		})
 	}
-	return out, sc.Err()
+	return out, nil
 }
 
 func (b BIRD) DBIDs() ([]string, error) { return dbDirs(b.DBRoot) }

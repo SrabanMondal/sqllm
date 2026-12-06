@@ -3,104 +3,21 @@ package cli
 import (
 	"crypto/sha256"
 	"database/sql"
-	"encoding/csv"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/SrabanMondal/text2sql/internal/bench"
 	"github.com/SrabanMondal/text2sql/internal/db"
 	"github.com/SrabanMondal/text2sql/internal/llm"
 )
-
-// utf8BOM is stripped from the first CSV field (some BIRD files start with one).
-var utf8BOM = string([]byte{0xEF, 0xBB, 0xBF})
-
-// birdColumnDesc is one row of a BIRD database_description/<table>.csv file.
-type birdColumnDesc struct {
-	Original    string
-	Expanded    string
-	Description string
-	Format      string
-	Values      string
-}
-
-// birdSQLitePath returns the .sqlite file of one BIRD database folder.
-func birdSQLitePath(dbRoot, dbID string) (string, error) {
-	p := filepath.Join(dbRoot, dbID, dbID+".sqlite")
-	if _, err := os.Stat(p); err != nil {
-		return "", fmt.Errorf("database file for %s not found at %s: %w", dbID, p, err)
-	}
-	return p, nil
-}
 
 // readOnlySQLiteURL opens a SQLite file read-only, so neither the agent nor
 // the scorer can ever change a benchmark database.
 func readOnlySQLiteURL(path string) string {
 	return "file:" + filepath.ToSlash(path) + "?mode=ro"
-}
-
-// readBirdDescriptions reads database_description/<table>.csv (file name
-// matched case-insensitively). A missing file returns an empty map.
-func readBirdDescriptions(dbDir, table string) (map[string]birdColumnDesc, error) {
-	descDir := filepath.Join(dbDir, "database_description")
-	entries, err := os.ReadDir(descDir)
-	if err != nil {
-		return map[string]birdColumnDesc{}, nil
-	}
-
-	var file string
-	for _, e := range entries {
-		name := e.Name()
-		if strings.EqualFold(strings.TrimSuffix(name, filepath.Ext(name)), table) && strings.EqualFold(filepath.Ext(name), ".csv") {
-			file = filepath.Join(descDir, name)
-			break
-		}
-	}
-	if file == "" {
-		return map[string]birdColumnDesc{}, nil
-	}
-
-	f, err := os.Open(file)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-
-	r := csv.NewReader(f)
-	r.LazyQuotes = true
-	r.FieldsPerRecord = -1
-	r.TrimLeadingSpace = true
-
-	out := map[string]birdColumnDesc{}
-	header := true
-	for {
-		rec, err := r.Read()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", file, err)
-		}
-		if header {
-			header = false
-			continue
-		}
-		get := func(i int) string {
-			if i < len(rec) {
-				return strings.TrimSpace(strings.TrimPrefix(rec[i], utf8BOM))
-			}
-			return ""
-		}
-		d := birdColumnDesc{Original: get(0), Expanded: get(1), Description: get(2), Format: get(3), Values: get(4)}
-		if d.Original == "" {
-			continue
-		}
-		out[strings.ToLower(d.Original)] = d
-	}
-	return out, nil
 }
 
 func truncateText(s string, n int) string {
@@ -112,43 +29,31 @@ func truncateText(s string, n int) string {
 	return string(r[:n]) + "..."
 }
 
-// columnHint turns one description row into a short semantic hint.
-func (d birdColumnDesc) columnHint() string {
-	parts := make([]string, 0, 3)
-	if d.Expanded != "" && !strings.EqualFold(d.Expanded, d.Original) {
-		parts = append(parts, d.Expanded)
-	}
-	if d.Description != "" && !strings.EqualFold(d.Description, d.Original) && !strings.EqualFold(d.Description, d.Expanded) {
-		parts = append(parts, d.Description)
-	}
-	if d.Values != "" {
-		parts = append(parts, "values: "+d.Values)
-	}
-	return truncateText(strings.Join(parts, "; "), 240)
+// benchStorePath is where the cached metadata store of one benchmark database
+// lives: <workDir>/<dbID>-<hash>.meta.db, hashing the lower-cased absolute
+// folder that holds <db>/<db>.sqlite (BIRD's --db-root). Each padded level
+// gets its own cache. Do not change the formula: existing caches (with their
+// table embeddings) are found by this name.
+func benchStorePath(workDir, dbID, sqlitePath string) string {
+	root := filepath.Dir(filepath.Dir(sqlitePath))
+	absRoot, _ := filepath.Abs(root)
+	sum := sha256.Sum256([]byte(strings.ToLower(absRoot)))
+	return filepath.Join(workDir, fmt.Sprintf("%s-%x.meta.db", dbID, sum[:4]))
 }
 
-// prepareBirdStore builds (or reuses) the sqllm metadata store for one BIRD
-// database: schema from the SQLite file, table intents and column hints from
-// BIRD's description CSVs (no LLM calls), embeddings from the embedder.
-//
-// descRoot holds the BIRD description CSVs (<descRoot>/<db>/database_description);
-// empty means dbRoot. Padded benchmark copies live elsewhere and point back to
-// the original BIRD folder for descriptions. The cached store's file name
-// includes a hash of dbRoot, so each padded level gets its own cache.
-func prepareBirdStore(dbRoot, descRoot, dbID, workDir string, embedder llm.Client, embeddingModel string, log *slog.Logger) (db.Store, func(), error) {
-	if strings.TrimSpace(descRoot) == "" {
-		descRoot = dbRoot
-	}
-	sqlitePath, err := birdSQLitePath(dbRoot, dbID)
+// prepareBirdStore builds (or reuses) the sqllm metadata store for one
+// benchmark database: schema from the dataset's SQLite file, table intents and
+// column hints from the dataset's column descriptions when it is a
+// bench.Describer (no LLM calls), embeddings from the embedder.
+func prepareBirdStore(ds bench.Dataset, dbID, workDir string, embedder llm.Client, embeddingModel string, log *slog.Logger) (db.Store, func(), error) {
+	sqlitePath, err := ds.DatabasePath(dbID)
 	if err != nil {
 		return nil, nil, err
 	}
 	if err := os.MkdirAll(workDir, 0755); err != nil {
 		return nil, nil, err
 	}
-	absRoot, _ := filepath.Abs(dbRoot)
-	sum := sha256.Sum256([]byte(strings.ToLower(absRoot)))
-	metaPath := filepath.Join(workDir, fmt.Sprintf("%s-%x.meta.db", dbID, sum[:4]))
+	metaPath := benchStorePath(workDir, dbID, sqlitePath)
 
 	storeDB, err := sql.Open("sqlite3", metaPath)
 	if err != nil {
@@ -193,12 +98,15 @@ func prepareBirdStore(dbRoot, descRoot, dbID, workDir string, embedder llm.Clien
 		return nil, nil, fmt.Errorf("save schema of %s: %w", dbID, err)
 	}
 
-	dbDir := filepath.Join(descRoot, dbID)
+	describer, _ := ds.(bench.Describer)
 	for _, t := range schemas {
-		descs, err := readBirdDescriptions(dbDir, t.TableName)
-		if err != nil {
-			cleanup()
-			return nil, nil, err
+		descs := map[string]bench.ColumnDesc{}
+		if describer != nil {
+			descs, err = describer.ColumnDescriptions(dbID, t.TableName)
+			if err != nil {
+				cleanup()
+				return nil, nil, err
+			}
 		}
 
 		hintLines := make([]string, 0, len(t.Columns))
@@ -208,7 +116,7 @@ func prepareBirdStore(dbRoot, descRoot, dbID, workDir string, embedder llm.Clien
 			if !ok {
 				continue
 			}
-			hint := d.columnHint()
+			hint := d.Hint()
 			if hint == "" {
 				continue
 			}

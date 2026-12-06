@@ -2,10 +2,8 @@ package cli
 
 import (
 	"bufio"
-	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -16,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SrabanMondal/text2sql/internal/bench"
 	"github.com/SrabanMondal/text2sql/internal/config"
 	"github.com/SrabanMondal/text2sql/internal/llm"
 	runtimecfg "github.com/SrabanMondal/text2sql/internal/runtime"
@@ -162,27 +161,10 @@ func runBirdEval(opts birdEvalOptions) error {
 
 	llm.SetMaxRequestsPerHour(opts.MaxPerHour)
 
-	all, err := LoadBirdQuestions(opts.QuestionsPath)
+	ds := bench.BIRD{QuestionsPath: opts.QuestionsPath, DBRoot: opts.DBRoot, DescRoot: opts.DescRoot}
+	questions, err := selectBirdQuestions(ds, opts)
 	if err != nil {
 		return err
-	}
-	var questions []BirdQuestion
-	if len(opts.IDs) > 0 {
-		want := map[int]bool{}
-		for _, id := range opts.IDs {
-			want[id] = true
-		}
-		for _, q := range all {
-			if want[q.QuestionID] {
-				questions = append(questions, q)
-			}
-		}
-		sortBirdQuestions(questions)
-	} else {
-		questions = SampleBirdQuestions(all, opts.Sample, opts.Seed)
-	}
-	if len(questions) == 0 {
-		return fmt.Errorf("no questions selected")
 	}
 
 	done, err := readBirdResults(opts.OutPath)
@@ -243,15 +225,15 @@ func runBirdEval(opts birdEvalOptions) error {
 	useBatch := false
 	if gen, ok := llm.AsBatchGenerator(plainClient); ok && opts.Batch && containsMode(opts.Modes, AskModeFullSchema) {
 		prompts := map[int]string{}
-		pendingByDB := map[string][]BirdQuestion{}
+		pendingByDB := map[string][]bench.Question{}
 		for _, q := range questions {
-			k := birdCaseResult{Mode: string(AskModeFullSchema), QuestionID: q.QuestionID, Evidence: opts.Evidence, Model: rt.Models.SQL}.key()
+			k := birdCaseResult{Mode: string(AskModeFullSchema), QuestionID: birdQID(q), Evidence: opts.Evidence, Model: rt.Models.SQL}.key()
 			if !doneKeys[k] {
 				pendingByDB[q.DBID] = append(pendingByDB[q.DBID], q)
 			}
 		}
 		for dbID, qs := range pendingByDB {
-			store, cleanup, err := prepareBirdStore(opts.DBRoot, opts.DescRoot, dbID, opts.WorkDir, askClient, rt.Models.Embedding, log)
+			store, cleanup, err := prepareBirdStore(ds, dbID, opts.WorkDir, askClient, rt.Models.Embedding, log)
 			if err != nil {
 				return err
 			}
@@ -261,7 +243,7 @@ func runBirdEval(opts birdEvalOptions) error {
 					cleanup()
 					return err
 				}
-				prompts[q.QuestionID] = p
+				prompts[birdQID(q)] = p
 			}
 			cleanup()
 		}
@@ -280,7 +262,7 @@ func runBirdEval(opts birdEvalOptions) error {
 		}
 	}
 
-	byDB := map[string][]BirdQuestion{}
+	byDB := map[string][]bench.Question{}
 	var dbOrder []string
 	for _, q := range questions {
 		if _, ok := byDB[q.DBID]; !ok {
@@ -294,7 +276,7 @@ func runBirdEval(opts birdEvalOptions) error {
 		pending := false
 		for _, q := range byDB[dbID] {
 			for _, m := range opts.Modes {
-				if !doneKeys[birdCaseResult{Mode: string(m), QuestionID: q.QuestionID, Evidence: opts.Evidence, Model: rt.Models.SQL}.key()] {
+				if !doneKeys[birdCaseResult{Mode: string(m), QuestionID: birdQID(q), Evidence: opts.Evidence, Model: rt.Models.SQL}.key()] {
 					pending = true
 				}
 			}
@@ -304,12 +286,16 @@ func runBirdEval(opts birdEvalOptions) error {
 			continue
 		}
 
-		store, cleanup, err := prepareBirdStore(opts.DBRoot, opts.DescRoot, dbID, opts.WorkDir, askClient, rt.Models.Embedding, log)
+		store, cleanup, err := prepareBirdStore(ds, dbID, opts.WorkDir, askClient, rt.Models.Embedding, log)
 		if err != nil {
 			return err
 		}
 
-		sqlitePath, _ := birdSQLitePath(opts.DBRoot, dbID)
+		sqlitePath, err := ds.DatabasePath(dbID)
+		if err != nil {
+			cleanup()
+			return err
+		}
 		dbURL := readOnlySQLiteURL(sqlitePath)
 		target, err := sql.Open("sqlite3", dbURL)
 		if err != nil {
@@ -327,14 +313,15 @@ func runBirdEval(opts birdEvalOptions) error {
 
 			for _, mode := range opts.Modes {
 				caseNo++
+				qid := birdQID(q)
 				res := birdCaseResult{
-					QuestionID: q.QuestionID,
+					QuestionID: qid,
 					DBID:       q.DBID,
 					Difficulty: q.Difficulty,
 					Mode:       string(mode),
 					Evidence:   opts.Evidence,
 					Model:      rt.Models.SQL,
-					GoldSQL:    q.SQL,
+					GoldSQL:    q.GoldSQL,
 				}
 				if doneKeys[res.key()] {
 					continue
@@ -348,7 +335,7 @@ func runBirdEval(opts birdEvalOptions) error {
 				}
 
 				if !goldRun {
-					gold, goldErr = queryRowSet(target, q.SQL, opts.QueryTimeout)
+					gold, goldErr = bench.RowSet(target, q.GoldSQL, opts.QueryTimeout)
 					goldRun = true
 				}
 
@@ -360,7 +347,7 @@ func runBirdEval(opts birdEvalOptions) error {
 
 				var result *AskPipelineResult
 				var runErr error
-				if br, ok := batchResults[q.QuestionID]; ok && useBatch && mode == AskModeFullSchema {
+				if br, ok := batchResults[qid]; ok && useBatch && mode == AskModeFullSchema {
 					// Batched: the SQL is already generated; repair (normal
 					// API, rare) and score here.
 					res.Batched = true
@@ -408,7 +395,7 @@ func runBirdEval(opts birdEvalOptions) error {
 				caseCost := llm.CostUSD() - costBefore
 				res.CostUSD += caseCost
 				if err := appendLedger(ledgerPath, spendEntry{Run: runName, Kind: "case", Model: rt.Models.SQL, CostUSD: caseCost,
-					Note: fmt.Sprintf("%s q%d", mode, q.QuestionID)}); err != nil {
+					Note: fmt.Sprintf("%s q%d", mode, qid)}); err != nil {
 					_ = target.Close()
 					cleanup()
 					return err
@@ -432,11 +419,11 @@ func runBirdEval(opts birdEvalOptions) error {
 					res.Status = birdIncorrect
 					res.Error = runErr.Error()
 				default:
-					pred, predErr := queryRowSet(target, res.PredSQL, opts.QueryTimeout)
+					pred, predErr := bench.RowSet(target, res.PredSQL, opts.QueryTimeout)
 					if predErr != nil {
 						res.Status = birdIncorrect
 						res.Error = "predicted SQL failed: " + predErr.Error()
-					} else if sameRowSet(gold, pred) {
+					} else if bench.SameRowSet(gold, pred) {
 						res.Status = birdCorrect
 					} else {
 						res.Status = birdIncorrect
@@ -451,7 +438,7 @@ func runBirdEval(opts birdEvalOptions) error {
 					return err
 				}
 				fmt.Printf("[%d/%d] %-12s q%-4d %-24s %-11s %-10s %5.1fs llm=%d tok=%d+%d $%.4f (total $%.3f)\n",
-					caseNo, total, mode, q.QuestionID, q.DBID, q.Difficulty, res.Status,
+					caseNo, total, mode, qid, q.DBID, q.Difficulty, res.Status,
 					float64(res.LatencyMs)/1000, res.LLMRequests, res.PromptTokens, res.CompletionTokens,
 					res.CostUSD, guard.spent())
 			}
@@ -469,6 +456,37 @@ func runBirdEval(opts birdEvalOptions) error {
 	return nil
 }
 
+// selectBirdQuestions loads the dataset's questions and keeps --ids when
+// given, otherwise the seeded stratified --sample.
+func selectBirdQuestions(ds bench.Dataset, opts birdEvalOptions) ([]bench.Question, error) {
+	all, err := ds.Questions()
+	if err != nil {
+		return nil, err
+	}
+	if err := checkBirdIDs(all); err != nil {
+		return nil, err
+	}
+	var questions []bench.Question
+	if len(opts.IDs) > 0 {
+		want := map[int]bool{}
+		for _, id := range opts.IDs {
+			want[id] = true
+		}
+		for _, q := range all {
+			if want[birdQID(q)] {
+				questions = append(questions, q)
+			}
+		}
+		bench.SortQuestions(questions)
+	} else {
+		questions = bench.Sample(all, opts.Sample, opts.Seed)
+	}
+	if len(questions) == 0 {
+		return nil, fmt.Errorf("no questions selected")
+	}
+	return questions, nil
+}
+
 func containsMode(modes []AskPipelineMode, m AskPipelineMode) bool {
 	for _, x := range modes {
 		if x == m {
@@ -483,11 +501,11 @@ func mustReadResults(path string) []birdCaseResult {
 	return r
 }
 
-func countDone(qs []BirdQuestion, opts birdEvalOptions, model string, doneKeys map[string]bool) int {
+func countDone(qs []bench.Question, opts birdEvalOptions, model string, doneKeys map[string]bool) int {
 	n := 0
 	for _, q := range qs {
 		for _, m := range opts.Modes {
-			if doneKeys[birdCaseResult{Mode: string(m), QuestionID: q.QuestionID, Evidence: opts.Evidence, Model: model}.key()] {
+			if doneKeys[birdCaseResult{Mode: string(m), QuestionID: birdQID(q), Evidence: opts.Evidence, Model: model}.key()] {
 				n++
 			}
 		}
@@ -501,61 +519,6 @@ func isProviderError(err error) bool {
 	msg := err.Error()
 	return strings.Contains(msg, "LLM API request failed") ||
 		strings.Contains(msg, "LLM request failed after")
-}
-
-// queryRowSet runs a query and returns its rows as a set, the way BIRD's
-// official scorer compares results (set(predicted) == set(gold)): column
-// names, row order and duplicate rows do not matter.
-func queryRowSet(db *sql.DB, query string, timeout time.Duration) (map[string]struct{}, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-
-	rows, err := db.QueryContext(ctx, query)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	cols, err := rows.Columns()
-	if err != nil {
-		return nil, err
-	}
-
-	set := map[string]struct{}{}
-	for rows.Next() {
-		values := make([]any, len(cols))
-		ptrs := make([]any, len(cols))
-		for i := range values {
-			ptrs[i] = &values[i]
-		}
-		if err := rows.Scan(ptrs...); err != nil {
-			return nil, err
-		}
-		parts := make([]string, len(values))
-		for i, v := range values {
-			parts[i] = formatQueryValue(v)
-		}
-		set[strings.Join(parts, "\x1f")] = struct{}{}
-	}
-	if err := rows.Err(); err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("query timed out after %s", timeout)
-		}
-		return nil, err
-	}
-	return set, nil
-}
-
-func sameRowSet(a, b map[string]struct{}) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k := range a {
-		if _, ok := b[k]; !ok {
-			return false
-		}
-	}
-	return true
 }
 
 func appendBirdResult(w io.Writer, r birdCaseResult) error {
@@ -597,10 +560,10 @@ func readBirdResults(path string) ([]birdCaseResult, error) {
 	return out, scanner.Err()
 }
 
-func filterBirdResults(results []birdCaseResult, qs []BirdQuestion, opts birdEvalOptions, model string) []birdCaseResult {
+func filterBirdResults(results []birdCaseResult, qs []bench.Question, opts birdEvalOptions, model string) []birdCaseResult {
 	ids := map[int]bool{}
 	for _, q := range qs {
-		ids[q.QuestionID] = true
+		ids[birdQID(q)] = true
 	}
 	modes := map[string]bool{}
 	for _, m := range opts.Modes {

@@ -3,6 +3,8 @@ package cli
 import (
 	"os"
 	"testing"
+
+	"github.com/SrabanMondal/text2sql/internal/bench"
 )
 
 func TestIsSafeQuery(t *testing.T) {
@@ -50,16 +52,16 @@ func TestIsSafeQueryAcceptsAllBirdGoldSQL(t *testing.T) {
 	if path == "" {
 		t.Skip("set SQLLM_BIRD_QUESTIONS to run against BIRD gold SQL")
 	}
-	qs, err := LoadBirdQuestions(path)
+	qs, err := bench.BIRD{QuestionsPath: path}.Questions()
 	if err != nil {
 		t.Fatal(err)
 	}
 	rejected := 0
 	for _, q := range qs {
-		if err := isSafeQuery(q.SQL); err != nil {
+		if err := isSafeQuery(q.GoldSQL); err != nil {
 			rejected++
 			if rejected <= 10 {
-				t.Errorf("q%d rejected: %v\n%s", q.QuestionID, err, q.SQL)
+				t.Errorf("q%s rejected: %v\n%s", q.ID, err, q.GoldSQL)
 			}
 		}
 	}

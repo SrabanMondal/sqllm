@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SrabanMondal/text2sql/internal/bench"
 	"github.com/SrabanMondal/text2sql/internal/db"
 	"github.com/SrabanMondal/text2sql/internal/llm"
 	runtimecfg "github.com/SrabanMondal/text2sql/internal/runtime"
@@ -110,7 +111,7 @@ func TestBirdResumeKeyNormalizesOldModeNames(t *testing.T) {
 		t.Fatalf("mode read as %q, want %q", rs[0].Mode, AskModeLegacyAgent)
 	}
 	opts := birdEvalOptions{Modes: []AskPipelineMode{AskModeLegacyAgent}, Evidence: true}
-	if got := filterBirdResults(rs, []BirdQuestion{{QuestionID: 7}}, opts, "m"); len(got) != 1 {
+	if got := filterBirdResults(rs, []bench.Question{{ID: "7"}}, opts, "m"); len(got) != 1 {
 		t.Fatalf("old result should be kept by the summary filter, got %d", len(got))
 	}
 }

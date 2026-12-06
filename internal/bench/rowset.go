@@ -9,8 +9,10 @@ import (
 	"time"
 )
 
-// RowSet runs a query and returns its rows as a set, BIRD's comparison rule:
-// column names, row order and duplicate rows do not matter.
+// RowSet runs a query and returns its rows as a set, the way BIRD's official
+// scorer compares results (set(predicted) == set(gold)): column names, row
+// order and duplicate rows do not matter. Values render as text: NULL as
+// "NULL", []byte as a string, time.Time as RFC 3339.
 func RowSet(db *sql.DB, query string, timeout time.Duration) (map[string]struct{}, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -36,24 +38,30 @@ func RowSet(db *sql.DB, query string, timeout time.Duration) (map[string]struct{
 		}
 		parts := make([]string, len(vals))
 		for i, v := range vals {
-			switch x := v.(type) {
-			case nil:
-				parts[i] = "NULL"
-			case []byte:
-				parts[i] = string(x)
-			default:
-				parts[i] = fmt.Sprint(x)
-			}
+			parts[i] = formatValue(v)
 		}
 		set[strings.Join(parts, "\x1f")] = struct{}{}
 	}
 	if err := rows.Err(); err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("timed out after %s", timeout)
+			return nil, fmt.Errorf("query timed out after %s", timeout)
 		}
 		return nil, err
 	}
 	return set, nil
+}
+
+func formatValue(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return "NULL"
+	case []byte:
+		return string(x)
+	case time.Time:
+		return x.Format(time.RFC3339)
+	default:
+		return fmt.Sprint(x)
+	}
 }
 
 // SameRowSet reports whether two row sets are equal.
