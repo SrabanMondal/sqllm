@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
-// Chat goes to the OpenAI-compatible server; Embed goes to the Ollama server.
-func TestSplitClientRoutesChatAndEmbeddings(t *testing.T) {
+// Chat goes to one OpenAI-compatible server; Embed goes to another
+// (for example Ollama's /v1 endpoint) with no API key.
+func TestComposedClientRoutesChatAndEmbeddings(t *testing.T) {
 	var chatAuth string
 	chat := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/chat/completions" {
@@ -23,22 +25,30 @@ func TestSplitClientRoutesChatAndEmbeddings(t *testing.T) {
 	defer chat.Close()
 
 	embedHits := 0
-	ollama := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	embedAuth := "unset"
+	var embedBody map[string]any
+	embed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/embeddings" {
+			t.Errorf("embedding server got path %s", r.URL.Path)
+		}
 		embedHits++
+		embedAuth = r.Header.Get("Authorization")
+		_ = json.NewDecoder(r.Body).Decode(&embedBody)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"embedding":  []float32{0.1, 0.2},
-			"embeddings": [][]float32{{0.1, 0.2}},
+			"data": []any{map[string]any{"embedding": []float32{0.1, 0.2}}},
 		})
 	}))
-	defer ollama.Close()
+	defer embed.Close()
 
+	meter := NewMeter()
 	c, err := NewClient(Config{
 		Provider:          ProviderOpenAI,
 		BaseURL:           chat.URL + "/v1/",
 		APIKey:            "k",
 		Model:             "m",
-		EmbeddingProvider: ProviderOllama,
-		EmbeddingBaseURL:  ollama.URL,
+		EmbeddingProvider: ProviderOpenAI,
+		EmbeddingBaseURL:  embed.URL + "/v1",
+		Meter:             meter,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -55,17 +65,61 @@ func TestSplitClientRoutesChatAndEmbeddings(t *testing.T) {
 		t.Errorf("auth header = %q", chatAuth)
 	}
 
-	if _, err := c.Embed("e", "text"); err != nil {
+	v, err := c.Embed("qwen3-embedding:0.6b", "text")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if embedHits != 1 {
-		t.Errorf("embedding server hits = %d, want 1", embedHits)
+	if len(v) != 2 || embedHits != 1 {
+		t.Errorf("embedding = %v, hits = %d", v, embedHits)
+	}
+	if embedAuth != "" {
+		t.Errorf("embedding request without key sent Authorization %q", embedAuth)
+	}
+	if embedBody["model"] != "qwen3-embedding:0.6b" || embedBody["input"] != "text" {
+		t.Errorf("embedding body = %v", embedBody)
+	}
+	if meter.Requests() != 1 {
+		t.Errorf("meter counted %d chat requests, want 1 (embeddings are not counted)", meter.Requests())
 	}
 }
 
 func TestOpenAIProviderRequiresBaseURL(t *testing.T) {
 	if _, err := NewClient(Config{Provider: ProviderOpenAI, APIKey: "k", Model: "m"}); err == nil {
 		t.Fatal("expected error for missing base URL")
+	}
+}
+
+func TestRemovedProvidersFailWithRewriteHint(t *testing.T) {
+	for _, p := range []string{"ollama", "openrouter"} {
+		_, err := NewClient(Config{Provider: Provider(p), BaseURL: "http://x", Model: "m"})
+		if err == nil || !strings.Contains(err.Error(), `provider "openai"`) {
+			t.Errorf("%s: want rewrite hint, got %v", p, err)
+		}
+		_, err = NewClient(Config{Provider: ProviderOpenAI, BaseURL: "http://x", Model: "m", EmbeddingProvider: Provider(p), EmbeddingBaseURL: "http://y"})
+		if err == nil || !strings.Contains(err.Error(), "embedding") {
+			t.Errorf("%s embedding: want error, got %v", p, err)
+		}
+	}
+}
+
+func TestAnthropicWithoutEmbeddingEndpointErrorsOnEmbed(t *testing.T) {
+	c, err := NewClient(Config{Provider: ProviderAnthropic, APIKey: "k", Model: "claude-haiku-5-5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Embed("e", "x"); err == nil || !strings.Contains(err.Error(), "embedding") {
+		t.Fatalf("expected embedding config error, got %v", err)
+	}
+	if _, ok := AsBatchGenerator(c); !ok {
+		t.Fatal("anthropic client should expose batches through the composed client")
+	}
+
+	oc, err := NewClient(Config{Provider: ProviderOpenAI, BaseURL: "http://x", Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := AsBatchGenerator(oc); ok {
+		t.Fatal("openai client should not offer batches")
 	}
 }
 

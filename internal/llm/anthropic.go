@@ -18,10 +18,10 @@ const ProviderAnthropic Provider = "anthropic"
 
 const anthropicMaxTokens = 16000
 
-// AnthropicClient implements Client for Claude models. Every sqllm call is a
-// single system + user turn (the agent loop rebuilds its prompt each
-// iteration), so no tool results are ever sent back. Embeddings are not
-// offered by Anthropic: pair this client with an embedding provider.
+// AnthropicClient is a ChatModel (and BatchGenerator) for Claude models.
+// Embeddings are not offered by Anthropic: NewClient pairs it with an
+// OpenAI-compatible embedder. The fields are read-only after construction,
+// so one client may be used from several goroutines.
 type AnthropicClient struct {
 	client       anthropic.Client
 	Model        string
@@ -30,6 +30,9 @@ type AnthropicClient struct {
 	// the model's default.
 	Effort string
 	Log    *slog.Logger
+	// Meter and Pacer: nil means DefaultMeter / DefaultPacer.
+	Meter *Meter
+	Pacer *Pacer
 }
 
 // NewAnthropicClient builds a client. An empty apiKey lets the SDK resolve
@@ -51,16 +54,19 @@ func NewAnthropicClient(apiKey, model, systemPrompt, effort string, httpClient *
 	}
 }
 
-func (c *AnthropicClient) params(model, prompt string, tools []ToolDefinition) anthropic.MessageNewParams {
+// params builds the request. system is passed per call (never read from a
+// mutable field), so concurrent calls with different prompts are safe.
+func (c *AnthropicClient) params(model, system string, messages []anthropic.MessageParam, tools []ToolDefinition, maxTokens int) anthropic.MessageNewParams {
+	if maxTokens <= 0 {
+		maxTokens = anthropicMaxTokens
+	}
 	p := anthropic.MessageNewParams{
 		Model:     anthropic.Model(model),
-		MaxTokens: anthropicMaxTokens,
-		Messages: []anthropic.MessageParam{
-			anthropic.NewUserMessage(anthropic.NewTextBlock(prompt)),
-		},
+		MaxTokens: int64(maxTokens),
+		Messages:  messages,
 	}
-	if strings.TrimSpace(c.SystemPrompt) != "" {
-		p.System = []anthropic.TextBlockParam{{Text: c.SystemPrompt}}
+	if strings.TrimSpace(system) != "" {
+		p.System = []anthropic.TextBlockParam{{Text: system}}
 	}
 	if c.Effort != "" {
 		p.OutputConfig = anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(c.Effort)}
@@ -85,6 +91,39 @@ func toolInputSchema(params map[string]any) anthropic.ToolInputSchemaParam {
 		schema.Required = req
 	}
 	return schema
+}
+
+// toAnthropicMessages converts provider-neutral messages to SDK params.
+func toAnthropicMessages(msgs []Message) ([]anthropic.MessageParam, error) {
+	out := make([]anthropic.MessageParam, 0, len(msgs))
+	for i, m := range msgs {
+		blocks := make([]anthropic.ContentBlockParamUnion, 0, len(m.Content))
+		for _, b := range m.Content {
+			switch b.Type {
+			case BlockText:
+				blocks = append(blocks, anthropic.NewTextBlock(b.Text))
+			case BlockToolUse:
+				input := b.Input
+				if input == nil {
+					input = map[string]any{}
+				}
+				blocks = append(blocks, anthropic.NewToolUseBlock(b.ID, input, b.Name))
+			case BlockToolResult:
+				blocks = append(blocks, anthropic.NewToolResultBlock(b.ToolUseID, b.Content, b.IsError))
+			default:
+				return nil, fmt.Errorf("message %d: unsupported content block type %q", i, b.Type)
+			}
+		}
+		switch m.Role {
+		case RoleUser:
+			out = append(out, anthropic.NewUserMessage(blocks...))
+		case RoleAssistant:
+			out = append(out, anthropic.NewAssistantMessage(blocks...))
+		default:
+			return nil, fmt.Errorf("message %d: unsupported role %q", i, m.Role)
+		}
+	}
+	return out, nil
 }
 
 func (c *AnthropicClient) resolveModel(model string) (string, error) {
@@ -115,49 +154,92 @@ func truncateErr(s string) string {
 	return s
 }
 
-// responseToLLM turns a Claude message into sqllm's normalized response:
-// text blocks joined, tool_use blocks as tool calls, thinking ignored.
-func responseToLLM(msg *anthropic.Message) (*LLMResponse, error) {
+func anthropicUsage(u anthropic.Usage) Usage {
+	return Usage{
+		InputTokens:      u.InputTokens,
+		OutputTokens:     u.OutputTokens,
+		CacheReadTokens:  u.CacheReadInputTokens,
+		CacheWriteTokens: u.CacheCreationInputTokens,
+	}
+}
+
+// fromAnthropicMessage turns a Claude message into a provider-neutral
+// response: text and tool_use blocks kept, thinking ignored, refusal an error.
+func fromAnthropicMessage(msg *anthropic.Message) (*ConverseResponse, error) {
 	if msg.StopReason == anthropic.StopReasonRefusal {
 		return nil, fmt.Errorf("model refused the request (category %q)", msg.StopDetails.Category)
 	}
-	out := &LLMResponse{}
-	var texts []string
+	out := &ConverseResponse{StopReason: string(msg.StopReason), Usage: anthropicUsage(msg.Usage)}
 	for _, block := range msg.Content {
 		switch b := block.AsAny().(type) {
 		case anthropic.TextBlock:
-			texts = append(texts, b.Text)
+			out.Content = append(out.Content, TextBlock(b.Text))
 		case anthropic.ToolUseBlock:
 			args, err := decodeToolArguments([]byte(b.JSON.Input.Raw()))
 			if err != nil {
 				return nil, fmt.Errorf("invalid tool arguments for %q: %w", b.Name, err)
 			}
-			out.ToolCalls = append(out.ToolCalls, ToolCall{Name: b.Name, Arguments: args})
+			out.Content = append(out.Content, ToolUseBlock(b.ID, b.Name, args))
 		}
 	}
-	out.Content = strings.TrimSpace(strings.Join(texts, "\n"))
 	return out, nil
+}
+
+// responseToLLM turns a Claude message into sqllm's single-turn response.
+func responseToLLM(msg *anthropic.Message) (*LLMResponse, error) {
+	resp, err := fromAnthropicMessage(msg)
+	if err != nil {
+		return nil, err
+	}
+	out := &LLMResponse{Content: resp.Text()}
+	for _, b := range resp.ToolUses() {
+		out.ToolCalls = append(out.ToolCalls, ToolCall{Name: b.Name, Arguments: b.Input})
+	}
+	return out, nil
+}
+
+// Converse sends the conversation with native tool_use / tool_result blocks.
+// With req.Cache, top-level cache_control caches the prefix up to the last
+// cacheable block.
+func (c *AnthropicClient) Converse(ctx context.Context, req ConverseRequest) (*ConverseResponse, error) {
+	m, err := c.resolveModel(req.Model)
+	if err != nil {
+		return nil, err
+	}
+	system := req.System
+	if strings.TrimSpace(system) == "" {
+		system = c.SystemPrompt
+	}
+	msgs, err := toAnthropicMessages(req.Messages)
+	if err != nil {
+		return nil, fmt.Errorf("LLM API request failed: %w", err)
+	}
+	p := c.params(m, system, msgs, req.Tools, req.MaxTokens)
+	if req.Cache {
+		p.CacheControl = anthropic.NewCacheControlEphemeralParam()
+	}
+
+	log := resolveLogger(c.Log)
+	log.Info("sending Anthropic request", "model", m, "messages", len(msgs), "tools_count", len(req.Tools), "cache", req.Cache)
+
+	pacerOrDefault(c.Pacer).Wait()
+	meter := meterOrDefault(c.Meter)
+	meter.CountRequest()
+	msg, err := c.client.Messages.New(ctx, p)
+	if err != nil {
+		return nil, wrapAnthropicError(err)
+	}
+	usage := anthropicUsage(msg.Usage)
+	meter.Record(m, usage, false)
+	log.Info("token usage", "input_tokens", usage.InputTokens, "cache_read_tokens", usage.CacheReadTokens,
+		"cache_write_tokens", usage.CacheWriteTokens, "output_tokens", usage.OutputTokens, "stop_reason", msg.StopReason)
+
+	return fromAnthropicMessage(msg)
 }
 
 // Generate sends one system + user turn, optionally with tools.
 func (c *AnthropicClient) Generate(model string, prompt string, tools ...ToolDefinition) (*LLMResponse, error) {
-	m, err := c.resolveModel(model)
-	if err != nil {
-		return nil, err
-	}
-	log := resolveLogger(c.Log)
-	log.Info("sending Anthropic request", "model", m, "tools_count", len(tools))
-
-	requestCount.Add(1)
-	msg, err := c.client.Messages.New(context.Background(), c.params(m, prompt, tools))
-	if err != nil {
-		return nil, wrapAnthropicError(err)
-	}
-	addTokenUsage(msg.Usage.InputTokens+msg.Usage.CacheCreationInputTokens+msg.Usage.CacheReadInputTokens, msg.Usage.OutputTokens)
-	addCost(m, msg.Usage.InputTokens+msg.Usage.CacheCreationInputTokens+msg.Usage.CacheReadInputTokens, msg.Usage.OutputTokens, false)
-	log.Info("token usage", "prompt_tokens", msg.Usage.InputTokens, "completion_tokens", msg.Usage.OutputTokens, "stop_reason", msg.StopReason)
-
-	return responseToLLM(msg)
+	return singleTurn(c, model, c.SystemPrompt, prompt, tools)
 }
 
 // GenerateWithRetry adds sqllm's transient-error retry on top of the SDK's own.
@@ -167,25 +249,10 @@ func (c *AnthropicClient) GenerateWithRetry(model string, prompt string, tools .
 	})
 }
 
-// GenerateIntent uses the intent system prompt and parses intent + confidence.
+// GenerateIntent uses the intent system prompt (passed per call) and parses
+// intent + confidence.
 func (c *AnthropicClient) GenerateIntent(model string, prompt string) (string, float64, error) {
-	saved := c.SystemPrompt
-	c.SystemPrompt = IntentSystemPrompt
-	defer func() { c.SystemPrompt = saved }()
-
-	resp, err := c.Generate(model, prompt)
-	if err != nil {
-		return "", 0, err
-	}
-	if resp.Content == "" {
-		return "", 0, errors.New("LLM intent response is missing content")
-	}
-	return parseIntentResponse(resp.Content)
-}
-
-// Embed is not available from Anthropic; configure an embedding provider.
-func (c *AnthropicClient) Embed(model string, input string) ([]float32, error) {
-	return nil, errors.New("the anthropic provider has no embeddings: set embedding.provider (for example ollama) in the profile")
+	return singleTurnIntent(c, model, prompt)
 }
 
 // BatchItem is one prompt in a Message Batch.
@@ -203,7 +270,8 @@ type BatchResult struct {
 	CostUSD      float64 // at batch (half) price
 }
 
-// BatchGenerator is implemented by clients that support asynchronous batches.
+// BatchGenerator is implemented by chat models that support asynchronous
+// batches. Discover it with AsBatchGenerator.
 type BatchGenerator interface {
 	SubmitBatch(model string, items []BatchItem) (string, error)
 	WaitBatch(batchID string, pollEvery time.Duration, timeout time.Duration) (map[string]BatchResult, error)
@@ -217,7 +285,9 @@ func (c *AnthropicClient) SubmitBatch(model string, items []BatchItem) (string, 
 	}
 	reqs := make([]anthropic.MessageBatchNewParamsRequest, 0, len(items))
 	for _, it := range items {
-		p := c.params(m, it.Prompt, nil)
+		p := c.params(m, c.SystemPrompt, []anthropic.MessageParam{
+			anthropic.NewUserMessage(anthropic.NewTextBlock(it.Prompt)),
+		}, nil, 0)
 		reqs = append(reqs, anthropic.MessageBatchNewParamsRequest{
 			CustomID: it.ID,
 			Params: anthropic.MessageBatchNewParamsRequestParams{
@@ -244,6 +314,7 @@ func (c *AnthropicClient) WaitBatch(batchID string, pollEvery time.Duration, tim
 	deadline := time.Now().Add(timeout)
 	ctx := context.Background()
 	model := c.Model
+	meter := meterOrDefault(c.Meter)
 
 	for {
 		batch, err := c.client.Messages.Batches.Get(ctx, batchID, anthropic.MessageBatchGetParams{})
@@ -268,11 +339,10 @@ func (c *AnthropicClient) WaitBatch(batchID string, pollEvery time.Duration, tim
 		switch r := item.Result.AsAny().(type) {
 		case anthropic.MessageBatchSucceededResult:
 			msg := r.Message
-			in := msg.Usage.InputTokens + msg.Usage.CacheCreationInputTokens + msg.Usage.CacheReadInputTokens
-			addTokenUsage(in, msg.Usage.OutputTokens)
-			cost := addCost(model, in, msg.Usage.OutputTokens, true)
+			usage := anthropicUsage(msg.Usage)
+			cost := meter.Record(model, usage, true)
 			resp, err := responseToLLM(&msg)
-			results[item.CustomID] = BatchResult{Response: resp, Err: err, InputTokens: in, OutputTokens: msg.Usage.OutputTokens, CostUSD: cost}
+			results[item.CustomID] = BatchResult{Response: resp, Err: err, InputTokens: usage.TotalInput(), OutputTokens: usage.OutputTokens, CostUSD: cost}
 		case anthropic.MessageBatchErroredResult:
 			results[item.CustomID] = BatchResult{Err: fmt.Errorf("LLM API request failed: batch item errored: %s", r.Error.Error.Message)}
 		default:
