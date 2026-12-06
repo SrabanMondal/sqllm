@@ -13,6 +13,7 @@ provider failed) are excluded from accuracy and counted separately.
 |---|---|---|---|---|---|
 | 2026-12-01 | [BIRD-60 baseline](2026-12-01-bird60-nemotron-baseline.md) | nemotron-3-ultra-550b (free router) | 60 | 20.0% | 41.7% |
 | 2026-12-06 | [Schema scaling, before](2026-12-06-scale-before-haiku.md) | claude-haiku-5-5 | 60 x 4 levels | 41.7% → 31.7% | 51.7% → 53.3% |
+| 2026-12-07 | [Phase 1: profiles + routed](2026-12-07-phase1-profiles-routed.md) | claude-haiku-5-5 | 60 x 4 levels | routed 68.3% → 61.7% | 63.3% (L0, with profiles) |
 
 ## How to add a record
 
