@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"database/sql"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -20,36 +19,16 @@ type AskPipelineInput struct {
 	Store           db.Store
 	AskClient       llm.Client
 	RepairClient    llm.Client
-	// PlainClient serves the no-tool modes (single_shot, no_agent,
-	// full_schema) with a system prompt that does not mention tools.
-	// Falls back to AskClient when nil.
+	// PlainClient serves the no-tool modes (legacy_single_shot,
+	// legacy_no_agent, full_schema) with a system prompt that does not
+	// mention tools. Falls back to AskClient when nil.
 	PlainClient     llm.Client
 	EnableExecution bool
 	Trace           *AskPipelineTrace
 	Log             *slog.Logger
-	Mode            AskPipelineMode
-}
-
-// AskPipelineMode controls generation strategy used by RunAskPipeline.
-type AskPipelineMode string
-
-const (
-	AskModeFullAgent  AskPipelineMode = "full_agent"
-	AskModeSingleShot AskPipelineMode = "single_shot"
-	AskModeNoAgent    AskPipelineMode = "no_agent"
-	// AskModeFullSchema puts every table's full schema in one prompt, with
-	// no retrieval and no tools: the standard baseline for small schemas.
-	AskModeFullSchema AskPipelineMode = "full_schema"
-)
-
-// ParseAskPipelineMode validates a mode name.
-func ParseAskPipelineMode(s string) (AskPipelineMode, error) {
-	switch m := AskPipelineMode(strings.TrimSpace(s)); m {
-	case AskModeFullAgent, AskModeSingleShot, AskModeNoAgent, AskModeFullSchema:
-		return m, nil
-	default:
-		return "", fmt.Errorf("unknown mode %q (want full_agent, single_shot, no_agent or full_schema)", s)
-	}
+	// Mode selects the strategy; empty means DefaultAskMode. Deprecated
+	// names are accepted.
+	Mode AskPipelineMode
 }
 
 func (in AskPipelineInput) plainClient() llm.Client {
@@ -131,20 +110,15 @@ func RunAskPipeline(input AskPipelineInput) (*AskPipelineResult, error) {
 		log = slog.Default()
 	}
 
-	mode := input.Mode
-	if strings.TrimSpace(string(mode)) == "" {
-		mode = AskModeFullAgent
+	strategy, err := lookupStrategy(input.Mode)
+	if err != nil {
+		return nil, err
 	}
 
 	dbType := detectDBType(input.Runtime.DatabaseURL)
-	driver := "sqlite3"
-	if dbType == "postgres" {
-		driver = "postgres"
-	}
-
-	targetDB, err := sql.Open(driver, input.Runtime.DatabaseURL)
+	targetDB, err := openReadOnlyTarget(dbType, input.Runtime.DatabaseURL)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open target database: %w", err)
+		return nil, err
 	}
 	defer targetDB.Close()
 
@@ -152,23 +126,23 @@ func RunAskPipeline(input AskPipelineInput) (*AskPipelineResult, error) {
 	if llm.Provider(input.Runtime.Provider) == llm.ProviderOpenRouter {
 		log.Info("using OpenRouter for SQL generation", "model", generationModel)
 	}
-	log.Info("received query", "query", input.Query, "mode", mode)
+	log.Info("received query", "query", input.Query, "mode", strategy.Name())
 
-	finalSQL, iterationCount, retrievedTables, err := generateSQLForMode(mode, input, generationModel, log)
+	gen, err := strategy.Generate(input, generationModel, log)
 	if err != nil {
 		return nil, err
 	}
 
-	finalSQL, err = repairSQLIfNeeded(repairClient, targetDB, dbType, input.Query, finalSQL, log)
+	finalSQL, err := repairSQLIfNeeded(repairClient, targetDB, dbType, input.Query, cleanSQL(gen.SQL), log)
 	if err != nil {
 		return nil, err
 	}
 
 	result := &AskPipelineResult{
 		FinalSQL:        finalSQL,
-		IterationCount:  iterationCount,
+		IterationCount:  gen.Iterations,
 		DBType:          dbType,
-		RetrievedTables: retrievedTables,
+		RetrievedTables: gen.RetrievedTables,
 	}
 
 	if !input.EnableExecution {
@@ -192,22 +166,12 @@ func appendAskIterationTrace(trace *AskPipelineTrace, iteration AskIterationTrac
 	trace.Iterations = append(trace.Iterations, iteration)
 }
 
-func generateSQLForMode(mode AskPipelineMode, input AskPipelineInput, generationModel string, log *slog.Logger) (string, int, []string, error) {
-	switch mode {
-	case AskModeFullAgent:
-		return runFullAgentMode(input, generationModel, log)
-	case AskModeSingleShot:
-		return runSingleShotMode(input, generationModel, log)
-	case AskModeNoAgent:
-		return runNoAgentMode(input, generationModel)
-	case AskModeFullSchema:
-		return runFullSchemaMode(input, generationModel)
-	default:
-		return "", 0, nil, fmt.Errorf("unsupported ask pipeline mode: %s", mode)
-	}
-}
+// legacyAgentStrategy is the original tool-calling agent (was full_agent).
+type legacyAgentStrategy struct{}
 
-func runFullAgentMode(input AskPipelineInput, generationModel string, log *slog.Logger) (string, int, []string, error) {
+func (legacyAgentStrategy) Name() AskPipelineMode { return AskModeLegacyAgent }
+
+func (legacyAgentStrategy) Generate(input AskPipelineInput, generationModel string, log *slog.Logger) (Generation, error) {
 	fullTables := make(map[string]db.TableSchema)
 	partialTables := make(map[string]db.TableSchema)
 	systemNote := performInitialRetrieval(input.Query, input.Store, input.AskClient, input.Runtime.Models.Embedding, fullTables, partialTables, log)
@@ -249,7 +213,7 @@ func runFullAgentMode(input AskPipelineInput, generationModel string, log *slog.
 		resp, err := input.AskClient.GenerateWithRetry(generationModel, prompt, llm.AskTools()...)
 		if err != nil {
 			appendAskIterationTrace(input.Trace, iterTrace)
-			return "", 0, nil, fmt.Errorf("ask reasoning failed at iteration %d: %w", iterationNo, err)
+			return Generation{}, fmt.Errorf("ask reasoning failed at iteration %d: %w", iterationNo, err)
 		}
 
 		if len(resp.ToolCalls) > 0 {
@@ -278,12 +242,12 @@ func runFullAgentMode(input AskPipelineInput, generationModel string, log *slog.
 					added, err = handleSearchByLabel(tc.Arguments, input.Store, partialTables, fullTables, log)
 				default:
 					appendAskIterationTrace(input.Trace, iterTrace)
-					return "", 0, nil, fmt.Errorf("unsupported tool call: %s", tc.Name)
+					return Generation{}, fmt.Errorf("unsupported tool call: %s", tc.Name)
 				}
 
 				if err != nil {
 					appendAskIterationTrace(input.Trace, iterTrace)
-					return "", 0, nil, fmt.Errorf("tool %q failed: %w", tc.Name, err)
+					return Generation{}, fmt.Errorf("tool %q failed: %w", tc.Name, err)
 				}
 
 				afterTables := collectRetrievedTables(fullTables, partialTables)
@@ -314,22 +278,28 @@ func runFullAgentMode(input AskPipelineInput, generationModel string, log *slog.
 			continue
 		}
 
-		finalSQL := strings.TrimSpace(resp.Content)
+		finalSQL := cleanSQL(resp.Content)
 		if finalSQL == "" {
 			appendAskIterationTrace(input.Trace, iterTrace)
-			return "", 0, nil, fmt.Errorf("LLM returned empty response without tool calls")
+			return Generation{}, fmt.Errorf("LLM returned empty response without tool calls")
 		}
 		log.Info("iteration generated SQL", "iteration", iterationNo, "sql", finalSQL)
 
 		iterTrace.ProducedSQL = true
 		appendAskIterationTrace(input.Trace, iterTrace)
-		return finalSQL, iterationNo, collectRetrievedTables(fullTables, partialTables), nil
+		return Generation{SQL: finalSQL, Iterations: iterationNo, RetrievedTables: collectRetrievedTables(fullTables, partialTables)}, nil
 	}
 
-	return "", 0, nil, fmt.Errorf("LLM failed to produce SQL within %d iterations", maxAgentIterations)
+	return Generation{}, fmt.Errorf("LLM failed to produce SQL within %d iterations", maxAgentIterations)
 }
 
-func runSingleShotMode(input AskPipelineInput, generationModel string, log *slog.Logger) (string, int, []string, error) {
+// legacySingleShotStrategy does the agent's initial retrieval, then one call
+// with no tools (was single_shot).
+type legacySingleShotStrategy struct{}
+
+func (legacySingleShotStrategy) Name() AskPipelineMode { return AskModeLegacySingleShot }
+
+func (legacySingleShotStrategy) Generate(input AskPipelineInput, generationModel string, log *slog.Logger) (Generation, error) {
 	fullTables := make(map[string]db.TableSchema)
 	partialTables := make(map[string]db.TableSchema)
 	systemNote := performInitialRetrieval(input.Query, input.Store, input.AskClient, input.Runtime.Models.Embedding, fullTables, partialTables, log)
@@ -354,48 +324,50 @@ func runSingleShotMode(input AskPipelineInput, generationModel string, log *slog
 	resp, err := input.plainClient().GenerateWithRetry(generationModel, prompt)
 	if err != nil {
 		appendAskIterationTrace(input.Trace, iterTrace)
-		return "", 0, nil, fmt.Errorf("single-shot SQL generation failed: %w", err)
+		return Generation{}, fmt.Errorf("single-shot SQL generation failed: %w", err)
 	}
 
-	finalSQL := strings.TrimSpace(resp.Content)
+	finalSQL := cleanSQL(resp.Content)
 	if finalSQL == "" {
 		appendAskIterationTrace(input.Trace, iterTrace)
-		return "", 0, nil, fmt.Errorf("LLM returned empty response in single_shot mode")
+		return Generation{}, fmt.Errorf("LLM returned empty response in legacy_single_shot mode")
 	}
 	log.Info("iteration generated SQL", "iteration", 1, "sql", finalSQL)
 
 	iterTrace.ProducedSQL = true
 	appendAskIterationTrace(input.Trace, iterTrace)
-	return finalSQL, 1, collectRetrievedTables(fullTables, partialTables), nil
+	return Generation{SQL: finalSQL, Iterations: 1, RetrievedTables: collectRetrievedTables(fullTables, partialTables)}, nil
 }
 
-func runNoAgentMode(input AskPipelineInput, generationModel string) (string, int, []string, error) {
+// legacyNoAgentStrategy sends a minimal schema overview with no retrieval
+// (was no_agent).
+type legacyNoAgentStrategy struct{}
+
+func (legacyNoAgentStrategy) Name() AskPipelineMode { return AskModeLegacyNoAgent }
+
+func (legacyNoAgentStrategy) Generate(input AskPipelineInput, generationModel string, log *slog.Logger) (Generation, error) {
 	prompt, err := buildNoAgentPrompt(input.Query, input.Store)
 	if err != nil {
-		return "", 0, nil, err
+		return Generation{}, err
 	}
 
 	iterTrace := AskIterationTrace{Iteration: 1, PromptChars: len(prompt)}
 	resp, err := input.plainClient().GenerateWithRetry(generationModel, prompt)
 	if err != nil {
 		appendAskIterationTrace(input.Trace, iterTrace)
-		return "", 0, nil, fmt.Errorf("no-agent SQL generation failed: %w", err)
+		return Generation{}, fmt.Errorf("no-agent SQL generation failed: %w", err)
 	}
 
-	finalSQL := strings.TrimSpace(resp.Content)
+	finalSQL := cleanSQL(resp.Content)
 	if finalSQL == "" {
 		appendAskIterationTrace(input.Trace, iterTrace)
-		return "", 0, nil, fmt.Errorf("LLM returned empty response in no_agent mode")
-	}
-	log := input.Log
-	if log == nil {
-		log = slog.Default()
+		return Generation{}, fmt.Errorf("LLM returned empty response in legacy_no_agent mode")
 	}
 	log.Info("iteration generated SQL", "iteration", 1, "sql", finalSQL)
 
 	iterTrace.ProducedSQL = true
 	appendAskIterationTrace(input.Trace, iterTrace)
-	return finalSQL, 1, nil, nil
+	return Generation{SQL: finalSQL, Iterations: 1}, nil
 }
 
 // buildFullSchemaPrompt puts the question and every table's full schema in
@@ -419,33 +391,39 @@ func buildFullSchemaPrompt(query string, store db.Store) (string, []string, erro
 	return b.String(), names, nil
 }
 
-func runFullSchemaMode(input AskPipelineInput, generationModel string) (string, int, []string, error) {
+// fullSchemaStrategy puts every table's full schema in one prompt: the eval
+// baseline.
+type fullSchemaStrategy struct{}
+
+func (fullSchemaStrategy) Name() AskPipelineMode { return AskModeFullSchema }
+
+func (fullSchemaStrategy) Generate(input AskPipelineInput, generationModel string, _ *slog.Logger) (Generation, error) {
 	prompt, names, err := buildFullSchemaPrompt(input.Query, input.Store)
 	if err != nil {
-		return "", 0, nil, err
+		return Generation{}, err
 	}
 
 	iterTrace := AskIterationTrace{Iteration: 1, FullTables: len(names), PromptChars: len(prompt)}
 	resp, err := input.plainClient().GenerateWithRetry(generationModel, prompt)
 	if err != nil {
 		appendAskIterationTrace(input.Trace, iterTrace)
-		return "", 0, nil, fmt.Errorf("full-schema SQL generation failed: %w", err)
+		return Generation{}, fmt.Errorf("full-schema SQL generation failed: %w", err)
 	}
 
-	finalSQL := strings.TrimSpace(resp.Content)
+	finalSQL := cleanSQL(resp.Content)
 	if finalSQL == "" {
 		appendAskIterationTrace(input.Trace, iterTrace)
-		return "", 0, nil, fmt.Errorf("LLM returned empty response in full_schema mode")
+		return Generation{}, fmt.Errorf("LLM returned empty response in full_schema mode")
 	}
 	iterTrace.ProducedSQL = true
 	appendAskIterationTrace(input.Trace, iterTrace)
-	return finalSQL, 1, names, nil
+	return Generation{SQL: finalSQL, Iterations: 1, RetrievedTables: names}, nil
 }
 
 func buildNoAgentPrompt(query string, store db.Store) (string, error) {
 	tables, err := store.GetTables()
 	if err != nil {
-		return "", fmt.Errorf("failed to load schema overview for no_agent mode: %w", err)
+		return "", fmt.Errorf("failed to load schema overview for legacy_no_agent mode: %w", err)
 	}
 
 	const maxOverviewTables = 20

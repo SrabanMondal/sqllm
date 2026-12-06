@@ -78,9 +78,9 @@ type EvalRunResult struct {
 }
 
 var defaultEvalModes = []AskPipelineMode{
-	AskModeFullAgent,
-	AskModeSingleShot,
-	AskModeNoAgent,
+	AskModeLegacyAgent,
+	AskModeLegacySingleShot,
+	AskModeLegacyNoAgent,
 }
 
 var evalTableIntents = map[string]string{
@@ -279,7 +279,7 @@ func runEvaluationMode(
 			caseResult.RetrievedTables = normalizeTableSet(result.RetrievedTables)
 		}
 
-		if mode != AskModeNoAgent && len(caseResult.RequiredTables) > 0 {
+		if mode != AskModeLegacyNoAgent &&len(caseResult.RequiredTables) > 0 {
 			caseResult.HasRetrievalGT = true
 			caseResult.Precision, caseResult.Recall = computePrecisionRecall(caseResult.RetrievedTables, caseResult.RequiredTables)
 			retrievalEvaluated++

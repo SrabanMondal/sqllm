@@ -22,7 +22,7 @@ func repairSQLIfNeeded(
 	if log == nil {
 		log = slog.Default()
 	}
-	repairedSQL := strings.TrimSpace(sqlText)
+	repairedSQL := cleanSQL(sqlText)
 
 	for attempt := 0; attempt <= maxSQLRepairAttempts; attempt++ {
 		err := runExplain(db, dbType, repairedSQL)
@@ -58,7 +58,7 @@ func repairSQLIfNeeded(
 			return "", fmt.Errorf("sql repair generation failed at attempt %d: %w", attempt+1, genErr)
 		}
 
-		candidate := strings.TrimSpace(resp.Content)
+		candidate := cleanSQL(resp.Content)
 		if candidate == "" {
 			return "", fmt.Errorf("sql repair generation returned empty SQL at attempt %d", attempt+1)
 		}

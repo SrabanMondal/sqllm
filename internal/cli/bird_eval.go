@@ -57,7 +57,7 @@ type birdCaseResult struct {
 }
 
 func (r birdCaseResult) key() string {
-	return fmt.Sprintf("%s|%d|%t|%s", r.Mode, r.QuestionID, r.Evidence, r.Model)
+	return fmt.Sprintf("%s|%d|%t|%s", canonicalModeName(r.Mode), r.QuestionID, r.Evidence, r.Model)
 }
 
 type birdEvalOptions struct {
@@ -122,7 +122,8 @@ excluded from accuracy instead of being counted as wrong answers.`,
 	cmd.Flags().IntVar(&opts.Sample, "sample", 60, "Number of questions, stratified by database (0 = all)")
 	cmd.Flags().Int64Var(&opts.Seed, "seed", 42, "Random seed for the sample")
 	cmd.Flags().BoolVar(&opts.Evidence, "evidence", true, "Append BIRD's evidence (business definitions) to each question")
-	cmd.Flags().StringVar(&modes, "modes", "full_agent,full_schema", "Comma-separated modes: full_agent, full_schema, single_shot, no_agent")
+	cmd.Flags().StringVar(&modes, "modes", string(AskModeLegacyAgent)+","+string(AskModeFullSchema),
+		"Comma-separated modes: "+strings.Join(AskModeNames(), ", ")+" (old names full_agent, single_shot, no_agent still accepted)")
 	cmd.Flags().IntVar(&opts.MaxPerHour, "max-per-hour", 0, "Pace chat requests to at most this many per hour (0 = no pacing)")
 	cmd.Flags().DurationVar(&opts.QueryTimeout, "query-timeout", 60*time.Second, "Timeout for running each gold or predicted query")
 	cmd.Flags().IntSliceVar(&opts.IDs, "ids", nil, "Only these question_ids (overrides --sample)")
@@ -367,13 +368,17 @@ func runBirdEval(opts birdEvalOptions) error {
 					res.LLMRequests = 1
 					res.CostUSD = br.CostUSD
 					res.Iterations = 1
+					batchSQL := ""
+					if br.Response != nil {
+						batchSQL = cleanSQL(br.Response.Content)
+					}
 					switch {
 					case br.Err != nil:
 						runErr = br.Err
-					case br.Response == nil || br.Response.Content == "":
+					case batchSQL == "":
 						runErr = fmt.Errorf("LLM returned empty response in full_schema mode")
 					default:
-						fixed, err := repairSQLIfNeeded(repairClient, target, "sqlite", birdPrompt(q, opts.Evidence), br.Response.Content, log)
+						fixed, err := repairSQLIfNeeded(repairClient, target, "sqlite", birdPrompt(q, opts.Evidence), batchSQL, log)
 						if err != nil {
 							runErr = err
 						} else {
@@ -445,7 +450,7 @@ func runBirdEval(opts birdEvalOptions) error {
 					cleanup()
 					return err
 				}
-				fmt.Printf("[%d/%d] %-11s q%-4d %-24s %-11s %-10s %5.1fs llm=%d tok=%d+%d $%.4f (total $%.3f)\n",
+				fmt.Printf("[%d/%d] %-12s q%-4d %-24s %-11s %-10s %5.1fs llm=%d tok=%d+%d $%.4f (total $%.3f)\n",
 					caseNo, total, mode, q.QuestionID, q.DBID, q.Difficulty, res.Status,
 					float64(res.LatencyMs)/1000, res.LLMRequests, res.PromptTokens, res.CompletionTokens,
 					res.CostUSD, guard.spent())
@@ -584,6 +589,9 @@ func readBirdResults(path string) ([]birdCaseResult, error) {
 		if err := json.Unmarshal([]byte(line), &r); err != nil {
 			continue // a half-written last line from an interrupted run
 		}
+		// Old files use full_agent etc.: read them under the current names,
+		// so resume keys, filtering and the summary treat them as the same mode.
+		r.Mode = canonicalModeName(r.Mode)
 		out = append(out, r)
 	}
 	return out, scanner.Err()

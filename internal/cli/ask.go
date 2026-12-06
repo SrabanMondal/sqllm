@@ -24,12 +24,18 @@ var forbiddenSQLKeywordRe = regexp.MustCompile(`\b(insert|update|delete|drop|tru
 
 func newAskCommand() *cobra.Command {
 	var runFlag bool
+	var modeFlag string
 
 	cmd := &cobra.Command{
 		Use:   "ask [question]",
 		Short: "Generate SQL from natural language",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
+			mode, err := ParseAskPipelineMode(modeFlag)
+			if err != nil {
+				return err
+			}
+
 			profile, err := config.LoadActiveProfile()
 			if err != nil {
 				return err
@@ -64,14 +70,21 @@ func newAskCommand() *cobra.Command {
 				return fmt.Errorf("failed to initialize repair LLM client: %w", err)
 			}
 
+			plainClient, err := llm.NewClient(rt.ClientConfig(rt.Models.SQL, llm.PlainSQLSystemPrompt, httpClient, log))
+			if err != nil {
+				return fmt.Errorf("failed to initialize plain LLM client: %w", err)
+			}
+
 			result, err := RunAskPipeline(AskPipelineInput{
 				Query:           query,
 				Runtime:         rt,
 				Store:           store,
 				AskClient:       llmClient,
+				PlainClient:     plainClient,
 				RepairClient:    repairClient,
 				EnableExecution: runFlag,
 				Log:             log,
+				Mode:            mode,
 			})
 			if err != nil {
 				return err
@@ -91,7 +104,8 @@ func newAskCommand() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().BoolVar(&runFlag, "run", false, "Execute generated SQL safely against configured database")
+	cmd.Flags().BoolVar(&runFlag, "run", false, "Execute generated SQL on a read-only connection to the configured database")
+	cmd.Flags().StringVar(&modeFlag, "mode", string(DefaultAskMode), "Generation mode: "+strings.Join(AskModeNames(), ", "))
 
 	return cmd
 }
