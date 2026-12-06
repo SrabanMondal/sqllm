@@ -14,10 +14,10 @@ func ParsePrivacy(s string) (string, error) {
 	switch m := strings.ToLower(strings.TrimSpace(s)); m {
 	case "":
 		return PrivacySamples, nil
-	case PrivacySamples, PrivacyShape, PrivacySchema:
+	case PrivacySamples, PrivacyShape, PrivacySchema, PrivacySamplesUnmasked:
 		return m, nil
 	default:
-		return "", fmt.Errorf("unknown privacy mode %q (use samples, shape or schema)", s)
+		return "", fmt.Errorf("unknown privacy mode %q (use samples, shape, schema, or samples-unmasked for public data)", s)
 	}
 }
 

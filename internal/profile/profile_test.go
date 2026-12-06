@@ -140,6 +140,29 @@ func TestProfileSamples(t *testing.T) {
 	}
 }
 
+// samples-unmasked is for public data: personal-looking columns keep values.
+func TestProfileSamplesUnmaskedKeepsPersonalValues(t *testing.T) {
+	cols := profileOf(t, db.PrivacySamplesUnmasked)
+	for _, name := range []string{"email", "contact"} {
+		c := cols[name]
+		if c.Masked || len(c.TopValues) == 0 || c.Min == "" {
+			t.Errorf("%s should keep values in samples-unmasked: %+v", name, c)
+		}
+	}
+	if sex := cols["sex"]; len(sex.TopValues) != 3 {
+		t.Errorf("sex top values lost: %v", sex.TopValues)
+	}
+}
+
+func TestParsePrivacyAcceptsUnmasked(t *testing.T) {
+	if m, err := db.ParsePrivacy("Samples-Unmasked"); err != nil || m != db.PrivacySamplesUnmasked {
+		t.Fatalf("got %q, %v", m, err)
+	}
+	if _, err := db.ParsePrivacy("public"); err == nil {
+		t.Fatal("unknown mode should fail")
+	}
+}
+
 func TestProfileShapeHidesText(t *testing.T) {
 	cols := profileOf(t, db.PrivacyShape)
 	for name, c := range cols {

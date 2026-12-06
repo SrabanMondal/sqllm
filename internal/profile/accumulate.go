@@ -189,8 +189,8 @@ func (a *accumulator) finish(tableRows int64) *db.ColumnProfile {
 		p.EmptyFraction = float64(a.empties) / float64(a.rows)
 	}
 
-	masked := personalName(a.col.Name) ||
-		(a.shapeChecked >= 3 && a.shapePersonal*2 >= a.shapeChecked)
+	masked := a.opt.Privacy != db.PrivacySamplesUnmasked &&
+		(personalName(a.col.Name) || (a.shapeChecked >= 3 && a.shapePersonal*2 >= a.shapeChecked))
 	p.Masked = masked
 
 	numeric := a.numCount > 0 && a.dateCount == 0 && a.textCount == 0 && a.blobCount == 0
@@ -203,12 +203,12 @@ func (a *accumulator) finish(tableRows int64) *db.ColumnProfile {
 			p.Min, p.Max = a.numMinS, a.numMaxS
 		case dateLike:
 			p.Min, p.Max = a.strMin, a.strMax
-		case textual && a.opt.Privacy == db.PrivacySamples:
+		case textual && db.ShowsValues(a.opt.Privacy):
 			p.Min, p.Max = a.short(a.strMin), a.short(a.strMax)
 		}
 	}
 
-	if a.opt.Privacy == db.PrivacySamples && !masked {
+	if db.ShowsValues(a.opt.Privacy) && !masked {
 		p.TopValues = a.top()
 	}
 	return p

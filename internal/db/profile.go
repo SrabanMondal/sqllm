@@ -10,7 +10,15 @@ const (
 	PrivacyShape = "shape"
 	// PrivacySchema: no profile at all (names and types only).
 	PrivacySchema = "schema"
+	// PrivacySamplesUnmasked: like samples but nothing is masked. Only for
+	// public data such as benchmarks; never the default.
+	PrivacySamplesUnmasked = "samples-unmasked"
 )
+
+// ShowsValues reports whether a privacy mode keeps real values in profiles.
+func ShowsValues(mode string) bool {
+	return mode == PrivacySamples || mode == PrivacySamplesUnmasked
+}
 
 // ValueCount is one frequent value and how often it appeared in the sample.
 type ValueCount struct {
