@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"encoding/csv"
 	"fmt"
@@ -129,7 +130,15 @@ func (d birdColumnDesc) columnHint() string {
 // prepareBirdStore builds (or reuses) the sqllm metadata store for one BIRD
 // database: schema from the SQLite file, table intents and column hints from
 // BIRD's description CSVs (no LLM calls), embeddings from the embedder.
-func prepareBirdStore(dbRoot, dbID, workDir string, embedder llm.Client, embeddingModel string, log *slog.Logger) (db.Store, func(), error) {
+//
+// descRoot holds the BIRD description CSVs (<descRoot>/<db>/database_description);
+// empty means dbRoot. Padded benchmark copies live elsewhere and point back to
+// the original BIRD folder for descriptions. The cached store's file name
+// includes a hash of dbRoot, so each padded level gets its own cache.
+func prepareBirdStore(dbRoot, descRoot, dbID, workDir string, embedder llm.Client, embeddingModel string, log *slog.Logger) (db.Store, func(), error) {
+	if strings.TrimSpace(descRoot) == "" {
+		descRoot = dbRoot
+	}
 	sqlitePath, err := birdSQLitePath(dbRoot, dbID)
 	if err != nil {
 		return nil, nil, err
@@ -137,7 +146,9 @@ func prepareBirdStore(dbRoot, dbID, workDir string, embedder llm.Client, embeddi
 	if err := os.MkdirAll(workDir, 0755); err != nil {
 		return nil, nil, err
 	}
-	metaPath := filepath.Join(workDir, dbID+".meta.db")
+	absRoot, _ := filepath.Abs(dbRoot)
+	sum := sha256.Sum256([]byte(strings.ToLower(absRoot)))
+	metaPath := filepath.Join(workDir, fmt.Sprintf("%s-%x.meta.db", dbID, sum[:4]))
 
 	storeDB, err := sql.Open("sqlite3", metaPath)
 	if err != nil {
@@ -182,7 +193,7 @@ func prepareBirdStore(dbRoot, dbID, workDir string, embedder llm.Client, embeddi
 		return nil, nil, fmt.Errorf("save schema of %s: %w", dbID, err)
 	}
 
-	dbDir := filepath.Join(dbRoot, dbID)
+	dbDir := filepath.Join(descRoot, dbID)
 	for _, t := range schemas {
 		descs, err := readBirdDescriptions(dbDir, t.TableName)
 		if err != nil {

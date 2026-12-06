@@ -63,6 +63,7 @@ func (r birdCaseResult) key() string {
 type birdEvalOptions struct {
 	QuestionsPath string
 	DBRoot        string
+	DescRoot      string
 	WorkDir       string
 	OutPath       string
 	LogPath       string
@@ -126,6 +127,7 @@ excluded from accuracy instead of being counted as wrong answers.`,
 	cmd.Flags().DurationVar(&opts.QueryTimeout, "query-timeout", 60*time.Second, "Timeout for running each gold or predicted query")
 	cmd.Flags().IntSliceVar(&opts.IDs, "ids", nil, "Only these question_ids (overrides --sample)")
 	cmd.Flags().StringVar(&opts.Profile, "profile", "", "Profile to use instead of the active one")
+	cmd.Flags().StringVar(&opts.DescRoot, "desc-root", "", "Folder with BIRD's database_description CSVs (default: --db-root); set it to the original BIRD folder when --db-root is a padded benchmark level")
 	cmd.Flags().BoolVar(&opts.Redo, "redo", false, "Run selected cases again even if already in --out (the newest result wins in the summary)")
 	cmd.Flags().BoolVar(&opts.Batch, "batch", true, "Send full_schema questions as one Message Batch (half price) when the provider supports it")
 	cmd.Flags().Float64Var(&opts.BudgetUSD, "budget-usd", 5, "Stop before total spend in the ledger passes this many dollars (0 = no limit)")
@@ -248,7 +250,7 @@ func runBirdEval(opts birdEvalOptions) error {
 			}
 		}
 		for dbID, qs := range pendingByDB {
-			store, cleanup, err := prepareBirdStore(opts.DBRoot, dbID, opts.WorkDir, askClient, rt.Models.Embedding, log)
+			store, cleanup, err := prepareBirdStore(opts.DBRoot, opts.DescRoot, dbID, opts.WorkDir, askClient, rt.Models.Embedding, log)
 			if err != nil {
 				return err
 			}
@@ -301,7 +303,7 @@ func runBirdEval(opts birdEvalOptions) error {
 			continue
 		}
 
-		store, cleanup, err := prepareBirdStore(opts.DBRoot, dbID, opts.WorkDir, askClient, rt.Models.Embedding, log)
+		store, cleanup, err := prepareBirdStore(opts.DBRoot, opts.DescRoot, dbID, opts.WorkDir, askClient, rt.Models.Embedding, log)
 		if err != nil {
 			return err
 		}
