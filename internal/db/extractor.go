@@ -30,6 +30,8 @@ type ColumnData struct {
 	RefTable     string
 	RefColumn    string
 	SemanticHint string
+	// Profile describes the column's real data (nil when not profiled yet).
+	Profile *ColumnProfile
 }
 
 // TableSchema represents the flat schema of a table from the DB.
