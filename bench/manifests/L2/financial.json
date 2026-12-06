@@ -1,0 +1,1584 @@
+{
+  "dataset": "bird",
+  "db_id": "financial",
+  "level": "L2",
+  "seed": 42,
+  "original_tables": 8,
+  "total_tables": 199,
+  "near_duplicates": 40,
+  "unrelated": 151,
+  "ddl_tokens_approx": 14446,
+  "gold_checked": 46,
+  "empty_distractors": 0,
+  "distractors": [
+    {
+      "name": "district_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "district",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 38
+    },
+    {
+      "name": "trans_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "trans",
+      "transform": "archive, every 3rd row",
+      "rows": 500
+    },
+    {
+      "name": "account_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "account",
+      "transform": "backup, 2/3 of rows",
+      "rows": 500
+    },
+    {
+      "name": "district_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "district",
+      "transform": "archive, every 3rd row",
+      "rows": 25
+    },
+    {
+      "name": "district_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "district",
+      "transform": "backup, 2/3 of rows",
+      "rows": 51
+    },
+    {
+      "name": "trans_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "trans",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 500
+    },
+    {
+      "name": "loan_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "loan",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 346
+    },
+    {
+      "name": "trans_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "trans",
+      "transform": "backup, 2/3 of rows",
+      "rows": 500
+    },
+    {
+      "name": "account_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "account",
+      "transform": "snapshot, every 4th row",
+      "rows": 500
+    },
+    {
+      "name": "disp_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "disp",
+      "transform": "backup, 2/3 of rows",
+      "rows": 500
+    },
+    {
+      "name": "order_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "order",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 500
+    },
+    {
+      "name": "stg_client",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "client",
+      "transform": "staging, one column renamed",
+      "rows": 500
+    },
+    {
+      "name": "stg_order",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "order",
+      "transform": "staging, one column renamed",
+      "rows": 500
+    },
+    {
+      "name": "disp_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "disp",
+      "transform": "archive, every 3rd row",
+      "rows": 500
+    },
+    {
+      "name": "order_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "order",
+      "transform": "snapshot, every 4th row",
+      "rows": 500
+    },
+    {
+      "name": "loan_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "loan",
+      "transform": "backup, 2/3 of rows",
+      "rows": 443
+    },
+    {
+      "name": "card_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "card",
+      "transform": "archive, every 3rd row",
+      "rows": 295
+    },
+    {
+      "name": "disp_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "disp",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 500
+    },
+    {
+      "name": "loan_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "loan",
+      "transform": "archive, every 3rd row",
+      "rows": 220
+    },
+    {
+      "name": "stg_district",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "district",
+      "transform": "staging, one column renamed",
+      "rows": 26
+    },
+    {
+      "name": "stg_account",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "account",
+      "transform": "staging, one column renamed",
+      "rows": 500
+    },
+    {
+      "name": "stg_loan",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "loan",
+      "transform": "staging, one column renamed",
+      "rows": 223
+    },
+    {
+      "name": "loan_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "loan",
+      "transform": "snapshot, every 4th row",
+      "rows": 168
+    },
+    {
+      "name": "stg_card",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "card",
+      "transform": "staging, one column renamed",
+      "rows": 304
+    },
+    {
+      "name": "order_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "order",
+      "transform": "backup, 2/3 of rows",
+      "rows": 500
+    },
+    {
+      "name": "trans_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "trans",
+      "transform": "snapshot, every 4th row",
+      "rows": 500
+    },
+    {
+      "name": "client_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "client",
+      "transform": "snapshot, every 4th row",
+      "rows": 500
+    },
+    {
+      "name": "client_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "client",
+      "transform": "backup, 2/3 of rows",
+      "rows": 500
+    },
+    {
+      "name": "district_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "district",
+      "transform": "snapshot, every 4th row",
+      "rows": 19
+    },
+    {
+      "name": "card_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "card",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 437
+    },
+    {
+      "name": "client_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "client",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 500
+    },
+    {
+      "name": "stg_disp",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "disp",
+      "transform": "staging, one column renamed",
+      "rows": 500
+    },
+    {
+      "name": "client_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "client",
+      "transform": "archive, every 3rd row",
+      "rows": 500
+    },
+    {
+      "name": "card_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "card",
+      "transform": "backup, 2/3 of rows",
+      "rows": 500
+    },
+    {
+      "name": "account_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "account",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 500
+    },
+    {
+      "name": "account_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "account",
+      "transform": "archive, every 3rd row",
+      "rows": 500
+    },
+    {
+      "name": "order_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "order",
+      "transform": "archive, every 3rd row",
+      "rows": 500
+    },
+    {
+      "name": "card_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "card",
+      "transform": "snapshot, every 4th row",
+      "rows": 217
+    },
+    {
+      "name": "stg_trans",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "trans",
+      "transform": "staging, one column renamed",
+      "rows": 500
+    },
+    {
+      "name": "disp_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "disp",
+      "transform": "snapshot, every 4th row",
+      "rows": 500
+    },
+    {
+      "name": "battle",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "battle_death",
+      "origin_table": "battle",
+      "rows": 8
+    },
+    {
+      "name": "death",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "battle_death",
+      "origin_table": "death",
+      "rows": 13
+    },
+    {
+      "name": "ship",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "battle_death",
+      "origin_table": "ship",
+      "rows": 7
+    },
+    {
+      "name": "Features",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Theme_park",
+      "origin_table": "Features",
+      "rows": 5
+    },
+    {
+      "name": "Hotels",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Theme_park",
+      "origin_table": "Hotels",
+      "rows": 20
+    },
+    {
+      "name": "Locations",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Theme_park",
+      "origin_table": "Locations",
+      "rows": 15
+    },
+    {
+      "name": "Museums",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Theme_park",
+      "origin_table": "Museums",
+      "rows": 3
+    },
+    {
+      "name": "Photos",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Theme_park",
+      "origin_table": "Photos",
+      "rows": 15
+    },
+    {
+      "name": "Ref_Attraction_Types",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Theme_park",
+      "origin_table": "Ref_Attraction_Types",
+      "rows": 5
+    },
+    {
+      "name": "Ref_Hotel_Star_Ratings",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Theme_park",
+      "origin_table": "Ref_Hotel_Star_Ratings",
+      "rows": 5
+    },
+    {
+      "name": "Royal_Family",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Theme_park",
+      "origin_table": "Royal_Family",
+      "rows": 2
+    },
+    {
+      "name": "Shops",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Theme_park",
+      "origin_table": "Shops",
+      "rows": 4
+    },
+    {
+      "name": "Staff",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Theme_park",
+      "origin_table": "Staff",
+      "rows": 20
+    },
+    {
+      "name": "Street_Markets",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Theme_park",
+      "origin_table": "Street_Markets",
+      "rows": 2
+    },
+    {
+      "name": "Theme_Parks",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Theme_park",
+      "origin_table": "Theme_Parks",
+      "rows": 3
+    },
+    {
+      "name": "Tourist_Attraction_Features",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Theme_park",
+      "origin_table": "Tourist_Attraction_Features",
+      "rows": 18
+    },
+    {
+      "name": "Tourist_Attractions",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Theme_park",
+      "origin_table": "Tourist_Attractions",
+      "rows": 15
+    },
+    {
+      "name": "Visitors",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Theme_park",
+      "origin_table": "Visitors",
+      "rows": 20
+    },
+    {
+      "name": "Visits",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Theme_park",
+      "origin_table": "Visits",
+      "rows": 20
+    },
+    {
+      "name": "Agencies",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "advertising_agencies",
+      "origin_table": "Agencies",
+      "rows": 15
+    },
+    {
+      "name": "Clients",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "advertising_agencies",
+      "origin_table": "Clients",
+      "rows": 15
+    },
+    {
+      "name": "Invoices",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "advertising_agencies",
+      "origin_table": "Invoices",
+      "rows": 15
+    },
+    {
+      "name": "Meetings",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "advertising_agencies",
+      "origin_table": "Meetings",
+      "rows": 15
+    },
+    {
+      "name": "Payments",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "advertising_agencies",
+      "origin_table": "Payments",
+      "rows": 15
+    },
+    {
+      "name": "Staff_advertising_agencies",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "advertising_agencies",
+      "origin_table": "Staff",
+      "rows": 15
+    },
+    {
+      "name": "Staff_in_Meetings",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "advertising_agencies",
+      "origin_table": "Staff_in_Meetings",
+      "rows": 15
+    },
+    {
+      "name": "Attribute_Definitions",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "product_catalog",
+      "origin_table": "Attribute_Definitions",
+      "rows": 4
+    },
+    {
+      "name": "Catalog_Contents",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "product_catalog",
+      "origin_table": "Catalog_Contents",
+      "rows": 15
+    },
+    {
+      "name": "Catalog_Contents_Additional_Attributes",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "product_catalog",
+      "origin_table": "Catalog_Contents_Additional_Attributes",
+      "rows": 15
+    },
+    {
+      "name": "Catalog_Structure",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "product_catalog",
+      "origin_table": "Catalog_Structure",
+      "rows": 3
+    },
+    {
+      "name": "Catalogs",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "product_catalog",
+      "origin_table": "Catalogs",
+      "rows": 8
+    },
+    {
+      "name": "Student",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "voter_2",
+      "origin_table": "Student",
+      "rows": 34
+    },
+    {
+      "name": "Voting_record",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "voter_2",
+      "origin_table": "Voting_record",
+      "rows": 10
+    },
+    {
+      "name": "CLASS",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "college_1",
+      "origin_table": "CLASS",
+      "rows": 13
+    },
+    {
+      "name": "COURSE",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "college_1",
+      "origin_table": "COURSE",
+      "rows": 6
+    },
+    {
+      "name": "DEPARTMENT",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "college_1",
+      "origin_table": "DEPARTMENT",
+      "rows": 11
+    },
+    {
+      "name": "EMPLOYEE",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "college_1",
+      "origin_table": "EMPLOYEE",
+      "rows": 37
+    },
+    {
+      "name": "ENROLL",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "college_1",
+      "origin_table": "ENROLL",
+      "rows": 6
+    },
+    {
+      "name": "PROFESSOR",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "college_1",
+      "origin_table": "PROFESSOR",
+      "rows": 22
+    },
+    {
+      "name": "STUDENT_college_1",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "college_1",
+      "origin_table": "STUDENT",
+      "rows": 8
+    },
+    {
+      "name": "happy_hour",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "coffee_shop",
+      "origin_table": "happy_hour",
+      "rows": 10
+    },
+    {
+      "name": "happy_hour_member",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "coffee_shop",
+      "origin_table": "happy_hour_member",
+      "rows": 6
+    },
+    {
+      "name": "member",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "coffee_shop",
+      "origin_table": "member",
+      "rows": 10
+    },
+    {
+      "name": "shop",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "coffee_shop",
+      "origin_table": "shop",
+      "rows": 10
+    },
+    {
+      "name": "Has_Pet",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "pets_1",
+      "origin_table": "Has_Pet",
+      "rows": 3
+    },
+    {
+      "name": "Pets",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "pets_1",
+      "origin_table": "Pets",
+      "rows": 3
+    },
+    {
+      "name": "Student_pets_1",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "pets_1",
+      "origin_table": "Student",
+      "rows": 34
+    },
+    {
+      "name": "district_district_spokesman",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "district_spokesman",
+      "origin_table": "district",
+      "rows": 5
+    },
+    {
+      "name": "spokesman",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "district_spokesman",
+      "origin_table": "spokesman",
+      "rows": 12
+    },
+    {
+      "name": "spokesman_district",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "district_spokesman",
+      "origin_table": "spokesman_district",
+      "rows": 6
+    },
+    {
+      "name": "Addresses",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "student_transcripts_tracking",
+      "origin_table": "Addresses",
+      "rows": 15
+    },
+    {
+      "name": "Courses",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "student_transcripts_tracking",
+      "origin_table": "Courses",
+      "rows": 15
+    },
+    {
+      "name": "Degree_Programs",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "student_transcripts_tracking",
+      "origin_table": "Degree_Programs",
+      "rows": 15
+    },
+    {
+      "name": "Departments",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "student_transcripts_tracking",
+      "origin_table": "Departments",
+      "rows": 15
+    },
+    {
+      "name": "Sections",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "student_transcripts_tracking",
+      "origin_table": "Sections",
+      "rows": 15
+    },
+    {
+      "name": "Semesters",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "student_transcripts_tracking",
+      "origin_table": "Semesters",
+      "rows": 15
+    },
+    {
+      "name": "Student_Enrolment",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "student_transcripts_tracking",
+      "origin_table": "Student_Enrolment",
+      "rows": 15
+    },
+    {
+      "name": "Student_Enrolment_Courses",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "student_transcripts_tracking",
+      "origin_table": "Student_Enrolment_Courses",
+      "rows": 15
+    },
+    {
+      "name": "Students",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "student_transcripts_tracking",
+      "origin_table": "Students",
+      "rows": 15
+    },
+    {
+      "name": "Transcript_Contents",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "student_transcripts_tracking",
+      "origin_table": "Transcript_Contents",
+      "rows": 15
+    },
+    {
+      "name": "Transcripts",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "student_transcripts_tracking",
+      "origin_table": "Transcripts",
+      "rows": 15
+    },
+    {
+      "name": "list",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "student_1",
+      "origin_table": "list",
+      "rows": 60
+    },
+    {
+      "name": "teachers",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "student_1",
+      "origin_table": "teachers",
+      "rows": 12
+    },
+    {
+      "name": "debate",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "debate",
+      "origin_table": "debate",
+      "rows": 6
+    },
+    {
+      "name": "debate_people",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "debate",
+      "origin_table": "debate_people",
+      "rows": 5
+    },
+    {
+      "name": "people",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "debate",
+      "origin_table": "people",
+      "rows": 10
+    },
+    {
+      "name": "college",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "decoration_competition",
+      "origin_table": "college",
+      "rows": 5
+    },
+    {
+      "name": "member_decoration_competition",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "decoration_competition",
+      "origin_table": "member",
+      "rows": 10
+    },
+    {
+      "name": "round",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "decoration_competition",
+      "origin_table": "round",
+      "rows": 6
+    },
+    {
+      "name": "Web_client_accelerator",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "browser_web",
+      "origin_table": "Web_client_accelerator",
+      "rows": 19
+    },
+    {
+      "name": "accelerator_compatible_browser",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "browser_web",
+      "origin_table": "accelerator_compatible_browser",
+      "rows": 9
+    },
+    {
+      "name": "browser",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "browser_web",
+      "origin_table": "browser",
+      "rows": 4
+    },
+    {
+      "name": "Actual_Order_Products",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "customer_deliveries",
+      "origin_table": "Actual_Order_Products",
+      "rows": 15
+    },
+    {
+      "name": "Actual_Orders",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "customer_deliveries",
+      "origin_table": "Actual_Orders",
+      "rows": 15
+    },
+    {
+      "name": "Addresses_customer_deliveries",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "customer_deliveries",
+      "origin_table": "Addresses",
+      "rows": 15
+    },
+    {
+      "name": "Customer_Addresses",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "customer_deliveries",
+      "origin_table": "Customer_Addresses",
+      "rows": 15
+    },
+    {
+      "name": "Customers",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "customer_deliveries",
+      "origin_table": "Customers",
+      "rows": 15
+    },
+    {
+      "name": "Delivery_Route_Locations",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "customer_deliveries",
+      "origin_table": "Delivery_Route_Locations",
+      "rows": 15
+    },
+    {
+      "name": "Delivery_Routes",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "customer_deliveries",
+      "origin_table": "Delivery_Routes",
+      "rows": 15
+    },
+    {
+      "name": "Employees",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "customer_deliveries",
+      "origin_table": "Employees",
+      "rows": 15
+    },
+    {
+      "name": "Order_Deliveries",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "customer_deliveries",
+      "origin_table": "Order_Deliveries",
+      "rows": 15
+    },
+    {
+      "name": "Products",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "customer_deliveries",
+      "origin_table": "Products",
+      "rows": 6
+    },
+    {
+      "name": "Regular_Order_Products",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "customer_deliveries",
+      "origin_table": "Regular_Order_Products",
+      "rows": 15
+    },
+    {
+      "name": "Regular_Orders",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "customer_deliveries",
+      "origin_table": "Regular_Orders",
+      "rows": 15
+    },
+    {
+      "name": "Trucks",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "customer_deliveries",
+      "origin_table": "Trucks",
+      "rows": 15
+    },
+    {
+      "name": "Friend",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "network_1",
+      "origin_table": "Friend",
+      "rows": 20
+    },
+    {
+      "name": "Highschooler",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "network_1",
+      "origin_table": "Highschooler",
+      "rows": 16
+    },
+    {
+      "name": "Likes",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "network_1",
+      "origin_table": "Likes",
+      "rows": 10
+    },
+    {
+      "name": "people_perpetrator",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "perpetrator",
+      "origin_table": "people",
+      "rows": 11
+    },
+    {
+      "name": "perpetrator",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "perpetrator",
+      "origin_table": "perpetrator",
+      "rows": 5
+    },
+    {
+      "name": "county",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "election",
+      "origin_table": "county",
+      "rows": 5
+    },
+    {
+      "name": "election",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "election",
+      "origin_table": "election",
+      "rows": 8
+    },
+    {
+      "name": "party",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "election",
+      "origin_table": "party",
+      "rows": 7
+    },
+    {
+      "name": "Course_Authors_and_Tutors",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "e_learning",
+      "origin_table": "Course_Authors_and_Tutors",
+      "rows": 15
+    },
+    {
+      "name": "Courses_e_learning",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "e_learning",
+      "origin_table": "Courses",
+      "rows": 15
+    },
+    {
+      "name": "Student_Course_Enrolment",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "e_learning",
+      "origin_table": "Student_Course_Enrolment",
+      "rows": 20
+    },
+    {
+      "name": "Student_Tests_Taken",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "e_learning",
+      "origin_table": "Student_Tests_Taken",
+      "rows": 15
+    },
+    {
+      "name": "Students_e_learning",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "e_learning",
+      "origin_table": "Students",
+      "rows": 15
+    },
+    {
+      "name": "Subjects",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "e_learning",
+      "origin_table": "Subjects",
+      "rows": 3
+    },
+    {
+      "name": "cards",
+      "kind": "unrelated",
+      "origin_dataset": "bird",
+      "origin_db": "card_games",
+      "origin_table": "cards",
+      "rows": 500
+    },
+    {
+      "name": "foreign_data",
+      "kind": "unrelated",
+      "origin_dataset": "bird",
+      "origin_db": "card_games",
+      "origin_table": "foreign_data",
+      "rows": 500
+    },
+    {
+      "name": "legalities",
+      "kind": "unrelated",
+      "origin_dataset": "bird",
+      "origin_db": "card_games",
+      "origin_table": "legalities",
+      "rows": 500
+    },
+    {
+      "name": "rulings",
+      "kind": "unrelated",
+      "origin_dataset": "bird",
+      "origin_db": "card_games",
+      "origin_table": "rulings",
+      "rows": 500
+    },
+    {
+      "name": "set_translations",
+      "kind": "unrelated",
+      "origin_dataset": "bird",
+      "origin_db": "card_games",
+      "origin_table": "set_translations",
+      "rows": 500
+    },
+    {
+      "name": "sets",
+      "kind": "unrelated",
+      "origin_dataset": "bird",
+      "origin_db": "card_games",
+      "origin_table": "sets",
+      "rows": 500
+    },
+    {
+      "name": "participants",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "sing_contest",
+      "origin_table": "participants",
+      "rows": 5
+    },
+    {
+      "name": "performance_score",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "sing_contest",
+      "origin_table": "performance_score",
+      "rows": 10
+    },
+    {
+      "name": "songs",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "sing_contest",
+      "origin_table": "songs",
+      "rows": 25
+    },
+    {
+      "name": "Addresses_cre_drama_workshop_groups",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Drama_Workshop_Groups",
+      "origin_table": "Addresses",
+      "rows": 20
+    },
+    {
+      "name": "Bookings",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Drama_Workshop_Groups",
+      "origin_table": "Bookings",
+      "rows": 15
+    },
+    {
+      "name": "Bookings_Services",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Drama_Workshop_Groups",
+      "origin_table": "Bookings_Services",
+      "rows": 12
+    },
+    {
+      "name": "Clients_cre_drama_workshop_groups",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Drama_Workshop_Groups",
+      "origin_table": "Clients",
+      "rows": 20
+    },
+    {
+      "name": "Customer_Orders",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Drama_Workshop_Groups",
+      "origin_table": "Customer_Orders",
+      "rows": 15
+    },
+    {
+      "name": "Customers_cre_drama_workshop_groups",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Drama_Workshop_Groups",
+      "origin_table": "Customers",
+      "rows": 15
+    },
+    {
+      "name": "Drama_Workshop_Groups",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Drama_Workshop_Groups",
+      "origin_table": "Drama_Workshop_Groups",
+      "rows": 15
+    },
+    {
+      "name": "Invoice_Items",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Drama_Workshop_Groups",
+      "origin_table": "Invoice_Items",
+      "rows": 2
+    },
+    {
+      "name": "Invoices_cre_drama_workshop_groups",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Drama_Workshop_Groups",
+      "origin_table": "Invoices",
+      "rows": 15
+    },
+    {
+      "name": "Marketing_Regions",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Drama_Workshop_Groups",
+      "origin_table": "Marketing_Regions",
+      "rows": 8
+    },
+    {
+      "name": "Order_Items",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Drama_Workshop_Groups",
+      "origin_table": "Order_Items",
+      "rows": 15
+    },
+    {
+      "name": "Performers",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Drama_Workshop_Groups",
+      "origin_table": "Performers",
+      "rows": 20
+    },
+    {
+      "name": "Performers_in_Bookings",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Drama_Workshop_Groups",
+      "origin_table": "Performers_in_Bookings",
+      "rows": 18
+    },
+    {
+      "name": "Products_cre_drama_workshop_groups",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Drama_Workshop_Groups",
+      "origin_table": "Products",
+      "rows": 15
+    },
+    {
+      "name": "Ref_Payment_Methods",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Drama_Workshop_Groups",
+      "origin_table": "Ref_Payment_Methods",
+      "rows": 3
+    },
+    {
+      "name": "Ref_Service_Types",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Drama_Workshop_Groups",
+      "origin_table": "Ref_Service_Types",
+      "rows": 4
+    },
+    {
+      "name": "Services",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Drama_Workshop_Groups",
+      "origin_table": "Services",
+      "rows": 15
+    },
+    {
+      "name": "Stores",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "cre_Drama_Workshop_Groups",
+      "origin_table": "Stores",
+      "rows": 10
+    },
+    {
+      "name": "Bookings_products_for_hire",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "products_for_hire",
+      "origin_table": "Bookings",
+      "rows": 15
+    },
+    {
+      "name": "Customers_products_for_hire",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "products_for_hire",
+      "origin_table": "Customers",
+      "rows": 15
+    },
+    {
+      "name": "Discount_Coupons",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "products_for_hire",
+      "origin_table": "Discount_Coupons",
+      "rows": 15
+    },
+    {
+      "name": "Payments_products_for_hire",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "products_for_hire",
+      "origin_table": "Payments",
+      "rows": 15
+    },
+    {
+      "name": "Products_Booked",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "products_for_hire",
+      "origin_table": "Products_Booked",
+      "rows": 12
+    },
+    {
+      "name": "Products_for_Hire",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "products_for_hire",
+      "origin_table": "Products_for_Hire",
+      "rows": 5
+    },
+    {
+      "name": "View_Product_Availability",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "products_for_hire",
+      "origin_table": "View_Product_Availability",
+      "rows": 4
+    },
+    {
+      "name": "camera_lens",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "mountain_photos",
+      "origin_table": "camera_lens",
+      "rows": 11
+    },
+    {
+      "name": "mountain",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "mountain_photos",
+      "origin_table": "mountain",
+      "rows": 23
+    },
+    {
+      "name": "photos_mountain_photos",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "mountain_photos",
+      "origin_table": "photos",
+      "rows": 10
+    },
+    {
+      "name": "Client_planet_1",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "planet_1",
+      "origin_table": "Client",
+      "rows": 11
+    },
+    {
+      "name": "Employee_planet_1",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "planet_1",
+      "origin_table": "Employee",
+      "rows": 8
+    },
+    {
+      "name": "Has_Clearance",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "planet_1",
+      "origin_table": "Has_Clearance",
+      "rows": 7
+    },
+    {
+      "name": "Package",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "planet_1",
+      "origin_table": "Package",
+      "rows": 9
+    },
+    {
+      "name": "Planet",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "planet_1",
+      "origin_table": "Planet",
+      "rows": 9
+    },
+    {
+      "name": "Shipment",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "planet_1",
+      "origin_table": "Shipment",
+      "rows": 5
+    },
+    {
+      "name": "Claims",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "insurance_policies",
+      "origin_table": "Claims",
+      "rows": 15
+    },
+    {
+      "name": "Customer_Policies",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "insurance_policies",
+      "origin_table": "Customer_Policies",
+      "rows": 15
+    },
+    {
+      "name": "Customers_insurance_policies",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "insurance_policies",
+      "origin_table": "Customers",
+      "rows": 15
+    },
+    {
+      "name": "Payments_insurance_policies",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "insurance_policies",
+      "origin_table": "Payments",
+      "rows": 15
+    },
+    {
+      "name": "Settlements",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "insurance_policies",
+      "origin_table": "Settlements",
+      "rows": 15
+    },
+    {
+      "name": "Accounts",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "customers_card_transactions",
+      "origin_table": "Accounts",
+      "rows": 15
+    },
+    {
+      "name": "Customers_customers_card_transactions",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "customers_card_transactions",
+      "origin_table": "Customers",
+      "rows": 15
+    },
+    {
+      "name": "Customers_Cards",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "customers_card_transactions",
+      "origin_table": "Customers_Cards",
+      "rows": 15
+    },
+    {
+      "name": "Financial_Transactions",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "customers_card_transactions",
+      "origin_table": "Financial_Transactions",
+      "rows": 15
+    }
+  ],
+  "built_at": "2026-12-06T21:26:51+05:30"
+}

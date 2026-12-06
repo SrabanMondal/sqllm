@@ -1,0 +1,398 @@
+{
+  "dataset": "bird",
+  "db_id": "toxicology",
+  "level": "L1",
+  "seed": 42,
+  "original_tables": 4,
+  "total_tables": 50,
+  "near_duplicates": 14,
+  "unrelated": 32,
+  "ddl_tokens_approx": 2952,
+  "gold_checked": 32,
+  "empty_distractors": 0,
+  "distractors": [
+    {
+      "name": "bond_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "toxicology",
+      "origin_table": "bond",
+      "transform": "backup, 2/3 of rows",
+      "rows": 500
+    },
+    {
+      "name": "stg_atom",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "toxicology",
+      "origin_table": "atom",
+      "transform": "staging, one column renamed",
+      "rows": 500
+    },
+    {
+      "name": "atom_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "toxicology",
+      "origin_table": "atom",
+      "transform": "backup, 2/3 of rows",
+      "rows": 500
+    },
+    {
+      "name": "stg_molecule",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "toxicology",
+      "origin_table": "molecule",
+      "transform": "staging, one column renamed",
+      "rows": 114
+    },
+    {
+      "name": "connected_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "toxicology",
+      "origin_table": "connected",
+      "transform": "snapshot, every 4th row",
+      "rows": 500
+    },
+    {
+      "name": "atom_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "toxicology",
+      "origin_table": "atom",
+      "transform": "archive, every 3rd row",
+      "rows": 500
+    },
+    {
+      "name": "connected_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "toxicology",
+      "origin_table": "connected",
+      "transform": "backup, 2/3 of rows",
+      "rows": 500
+    },
+    {
+      "name": "connected_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "toxicology",
+      "origin_table": "connected",
+      "transform": "archive, every 3rd row",
+      "rows": 500
+    },
+    {
+      "name": "connected_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "toxicology",
+      "origin_table": "connected",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 500
+    },
+    {
+      "name": "atom_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "toxicology",
+      "origin_table": "atom",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 500
+    },
+    {
+      "name": "molecule_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "toxicology",
+      "origin_table": "molecule",
+      "transform": "archive, every 3rd row",
+      "rows": 114
+    },
+    {
+      "name": "stg_connected",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "toxicology",
+      "origin_table": "connected",
+      "transform": "staging, one column renamed",
+      "rows": 500
+    },
+    {
+      "name": "bond_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "toxicology",
+      "origin_table": "bond",
+      "transform": "archive, every 3rd row",
+      "rows": 500
+    },
+    {
+      "name": "molecule_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "toxicology",
+      "origin_table": "molecule",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 171
+    },
+    {
+      "name": "Ship",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "ship_1",
+      "origin_table": "Ship",
+      "rows": 9
+    },
+    {
+      "name": "captain",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "ship_1",
+      "origin_table": "captain",
+      "rows": 7
+    },
+    {
+      "name": "Addresses",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "behavior_monitoring",
+      "origin_table": "Addresses",
+      "rows": 20
+    },
+    {
+      "name": "Assessment_Notes",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "behavior_monitoring",
+      "origin_table": "Assessment_Notes",
+      "rows": 15
+    },
+    {
+      "name": "Behavior_Incident",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "behavior_monitoring",
+      "origin_table": "Behavior_Incident",
+      "rows": 15
+    },
+    {
+      "name": "Detention",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "behavior_monitoring",
+      "origin_table": "Detention",
+      "rows": 15
+    },
+    {
+      "name": "Ref_Address_Types",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "behavior_monitoring",
+      "origin_table": "Ref_Address_Types",
+      "rows": 2
+    },
+    {
+      "name": "Ref_Detention_Type",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "behavior_monitoring",
+      "origin_table": "Ref_Detention_Type",
+      "rows": 3
+    },
+    {
+      "name": "Ref_Incident_Type",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "behavior_monitoring",
+      "origin_table": "Ref_Incident_Type",
+      "rows": 3
+    },
+    {
+      "name": "Student_Addresses",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "behavior_monitoring",
+      "origin_table": "Student_Addresses",
+      "rows": 20
+    },
+    {
+      "name": "Students",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "behavior_monitoring",
+      "origin_table": "Students",
+      "rows": 15
+    },
+    {
+      "name": "Students_in_Detention",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "behavior_monitoring",
+      "origin_table": "Students_in_Detention",
+      "rows": 15
+    },
+    {
+      "name": "Teachers",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "behavior_monitoring",
+      "origin_table": "Teachers",
+      "rows": 15
+    },
+    {
+      "name": "participants",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "sing_contest",
+      "origin_table": "participants",
+      "rows": 5
+    },
+    {
+      "name": "performance_score",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "sing_contest",
+      "origin_table": "performance_score",
+      "rows": 10
+    },
+    {
+      "name": "songs",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "sing_contest",
+      "origin_table": "songs",
+      "rows": 25
+    },
+    {
+      "name": "church",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "wedding",
+      "origin_table": "church",
+      "rows": 9
+    },
+    {
+      "name": "people",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "wedding",
+      "origin_table": "people",
+      "rows": 12
+    },
+    {
+      "name": "wedding",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "wedding",
+      "origin_table": "wedding",
+      "rows": 4
+    },
+    {
+      "name": "member",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "party_people",
+      "origin_table": "member",
+      "rows": 15
+    },
+    {
+      "name": "party",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "party_people",
+      "origin_table": "party",
+      "rows": 5
+    },
+    {
+      "name": "party_events",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "party_people",
+      "origin_table": "party_events",
+      "rows": 8
+    },
+    {
+      "name": "region",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "party_people",
+      "origin_table": "region",
+      "rows": 5
+    },
+    {
+      "name": "building",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "region_building",
+      "origin_table": "building",
+      "rows": 8
+    },
+    {
+      "name": "region_region_building",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "region_building",
+      "origin_table": "region",
+      "rows": 11
+    },
+    {
+      "name": "people_perpetrator",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "perpetrator",
+      "origin_table": "people",
+      "rows": 11
+    },
+    {
+      "name": "perpetrator",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "perpetrator",
+      "origin_table": "perpetrator",
+      "rows": 5
+    },
+    {
+      "name": "district",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "store_product",
+      "origin_table": "district",
+      "rows": 15
+    },
+    {
+      "name": "product",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "store_product",
+      "origin_table": "product",
+      "rows": 6
+    },
+    {
+      "name": "store",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "store_product",
+      "origin_table": "store",
+      "rows": 5
+    },
+    {
+      "name": "store_district",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "store_product",
+      "origin_table": "store_district",
+      "rows": 5
+    },
+    {
+      "name": "store_product",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "store_product",
+      "origin_table": "store_product",
+      "rows": 15
+    }
+  ],
+  "built_at": "2026-12-06T21:29:01+05:30"
+}

@@ -1,0 +1,390 @@
+{
+  "dataset": "bird",
+  "db_id": "debit_card_specializing",
+  "level": "L1",
+  "seed": 42,
+  "original_tables": 5,
+  "total_tables": 50,
+  "near_duplicates": 14,
+  "unrelated": 31,
+  "ddl_tokens_approx": 2756,
+  "gold_checked": 14,
+  "empty_distractors": 0,
+  "distractors": [
+    {
+      "name": "yearmonth_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "debit_card_specializing",
+      "origin_table": "yearmonth",
+      "transform": "snapshot, every 4th row",
+      "rows": 500
+    },
+    {
+      "name": "transactions_1k_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "debit_card_specializing",
+      "origin_table": "transactions_1k",
+      "transform": "backup, 2/3 of rows",
+      "rows": 500
+    },
+    {
+      "name": "gasstations_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "debit_card_specializing",
+      "origin_table": "gasstations",
+      "transform": "backup, 2/3 of rows",
+      "rows": 500
+    },
+    {
+      "name": "gasstations_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "debit_card_specializing",
+      "origin_table": "gasstations",
+      "transform": "snapshot, every 4th row",
+      "rows": 500
+    },
+    {
+      "name": "gasstations_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "debit_card_specializing",
+      "origin_table": "gasstations",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 500
+    },
+    {
+      "name": "stg_yearmonth",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "debit_card_specializing",
+      "origin_table": "yearmonth",
+      "transform": "staging, one column renamed",
+      "rows": 500
+    },
+    {
+      "name": "stg_customers",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "debit_card_specializing",
+      "origin_table": "customers",
+      "transform": "staging, one column renamed",
+      "rows": 500
+    },
+    {
+      "name": "gasstations_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "debit_card_specializing",
+      "origin_table": "gasstations",
+      "transform": "archive, every 3rd row",
+      "rows": 500
+    },
+    {
+      "name": "customers_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "debit_card_specializing",
+      "origin_table": "customers",
+      "transform": "backup, 2/3 of rows",
+      "rows": 500
+    },
+    {
+      "name": "transactions_1k_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "debit_card_specializing",
+      "origin_table": "transactions_1k",
+      "transform": "snapshot, every 4th row",
+      "rows": 250
+    },
+    {
+      "name": "stg_products",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "debit_card_specializing",
+      "origin_table": "products",
+      "transform": "staging, one column renamed",
+      "rows": 198
+    },
+    {
+      "name": "products_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "debit_card_specializing",
+      "origin_table": "products",
+      "transform": "backup, 2/3 of rows",
+      "rows": 395
+    },
+    {
+      "name": "products_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "debit_card_specializing",
+      "origin_table": "products",
+      "transform": "archive, every 3rd row",
+      "rows": 197
+    },
+    {
+      "name": "customers_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "debit_card_specializing",
+      "origin_table": "customers",
+      "transform": "snapshot, every 4th row",
+      "rows": 500
+    },
+    {
+      "name": "Characteristics",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "products_gen_characteristics",
+      "origin_table": "Characteristics",
+      "rows": 15
+    },
+    {
+      "name": "Product_Characteristics",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "products_gen_characteristics",
+      "origin_table": "Product_Characteristics",
+      "rows": 15
+    },
+    {
+      "name": "Products_products_gen_characteristics",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "products_gen_characteristics",
+      "origin_table": "Products",
+      "rows": 15
+    },
+    {
+      "name": "Ref_Characteristic_Types",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "products_gen_characteristics",
+      "origin_table": "Ref_Characteristic_Types",
+      "rows": 2
+    },
+    {
+      "name": "Ref_Colors",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "products_gen_characteristics",
+      "origin_table": "Ref_Colors",
+      "rows": 8
+    },
+    {
+      "name": "Ref_Product_Categories",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "products_gen_characteristics",
+      "origin_table": "Ref_Product_Categories",
+      "rows": 3
+    },
+    {
+      "name": "airlines",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "flight_4",
+      "origin_table": "airlines",
+      "rows": 500
+    },
+    {
+      "name": "airports",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "flight_4",
+      "origin_table": "airports",
+      "rows": 500
+    },
+    {
+      "name": "routes",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "flight_4",
+      "origin_table": "routes",
+      "rows": 500
+    },
+    {
+      "name": "company",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "gas_company",
+      "origin_table": "company",
+      "rows": 10
+    },
+    {
+      "name": "gas_station",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "gas_company",
+      "origin_table": "gas_station",
+      "rows": 11
+    },
+    {
+      "name": "station_company",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "gas_company",
+      "origin_table": "station_company",
+      "rows": 6
+    },
+    {
+      "name": "countries",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hr_1",
+      "origin_table": "countries",
+      "rows": 25
+    },
+    {
+      "name": "departments",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hr_1",
+      "origin_table": "departments",
+      "rows": 27
+    },
+    {
+      "name": "employees",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hr_1",
+      "origin_table": "employees",
+      "rows": 107
+    },
+    {
+      "name": "job_history",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hr_1",
+      "origin_table": "job_history",
+      "rows": 11
+    },
+    {
+      "name": "jobs",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hr_1",
+      "origin_table": "jobs",
+      "rows": 19
+    },
+    {
+      "name": "locations",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hr_1",
+      "origin_table": "locations",
+      "rows": 23
+    },
+    {
+      "name": "regions",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hr_1",
+      "origin_table": "regions",
+      "rows": 4
+    },
+    {
+      "name": "ACCOUNTS",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "small_bank_1",
+      "origin_table": "ACCOUNTS",
+      "rows": 7
+    },
+    {
+      "name": "CHECKING",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "small_bank_1",
+      "origin_table": "CHECKING",
+      "rows": 7
+    },
+    {
+      "name": "SAVINGS",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "small_bank_1",
+      "origin_table": "SAVINGS",
+      "rows": 6
+    },
+    {
+      "name": "conductor",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "orchestra",
+      "origin_table": "conductor",
+      "rows": 12
+    },
+    {
+      "name": "orchestra",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "orchestra",
+      "origin_table": "orchestra",
+      "rows": 12
+    },
+    {
+      "name": "performance",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "orchestra",
+      "origin_table": "performance",
+      "rows": 11
+    },
+    {
+      "name": "show",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "orchestra",
+      "origin_table": "show",
+      "rows": 5
+    },
+    {
+      "name": "district",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "store_product",
+      "origin_table": "district",
+      "rows": 15
+    },
+    {
+      "name": "product",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "store_product",
+      "origin_table": "product",
+      "rows": 6
+    },
+    {
+      "name": "store",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "store_product",
+      "origin_table": "store",
+      "rows": 5
+    },
+    {
+      "name": "store_district",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "store_product",
+      "origin_table": "store_district",
+      "rows": 5
+    },
+    {
+      "name": "store_product",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "store_product",
+      "origin_table": "store_product",
+      "rows": 15
+    }
+  ],
+  "built_at": "2026-12-06T21:24:52+05:30"
+}

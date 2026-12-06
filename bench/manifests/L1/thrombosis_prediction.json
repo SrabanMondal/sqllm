@@ -1,0 +1,406 @@
+{
+  "dataset": "bird",
+  "db_id": "thrombosis_prediction",
+  "level": "L1",
+  "seed": 42,
+  "original_tables": 3,
+  "total_tables": 50,
+  "near_duplicates": 14,
+  "unrelated": 33,
+  "ddl_tokens_approx": 4042,
+  "gold_checked": 86,
+  "empty_distractors": 0,
+  "distractors": [
+    {
+      "name": "Laboratory_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "thrombosis_prediction",
+      "origin_table": "Laboratory",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 500
+    },
+    {
+      "name": "Laboratory_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "thrombosis_prediction",
+      "origin_table": "Laboratory",
+      "transform": "archive, every 3rd row",
+      "rows": 500
+    },
+    {
+      "name": "Examination_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "thrombosis_prediction",
+      "origin_table": "Examination",
+      "transform": "backup, 2/3 of rows",
+      "rows": 500
+    },
+    {
+      "name": "Laboratory_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "thrombosis_prediction",
+      "origin_table": "Laboratory",
+      "transform": "backup, 2/3 of rows",
+      "rows": 500
+    },
+    {
+      "name": "Patient_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "thrombosis_prediction",
+      "origin_table": "Patient",
+      "transform": "backup, 2/3 of rows",
+      "rows": 500
+    },
+    {
+      "name": "stg_Laboratory",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "thrombosis_prediction",
+      "origin_table": "Laboratory",
+      "transform": "staging, one column renamed",
+      "rows": 500
+    },
+    {
+      "name": "Patient_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "thrombosis_prediction",
+      "origin_table": "Patient",
+      "transform": "snapshot, every 4th row",
+      "rows": 305
+    },
+    {
+      "name": "Patient_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "thrombosis_prediction",
+      "origin_table": "Patient",
+      "transform": "archive, every 3rd row",
+      "rows": 406
+    },
+    {
+      "name": "Examination_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "thrombosis_prediction",
+      "origin_table": "Examination",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 403
+    },
+    {
+      "name": "Patient_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "thrombosis_prediction",
+      "origin_table": "Patient",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 500
+    },
+    {
+      "name": "stg_Examination",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "thrombosis_prediction",
+      "origin_table": "Examination",
+      "transform": "staging, one column renamed",
+      "rows": 269
+    },
+    {
+      "name": "Examination_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "thrombosis_prediction",
+      "origin_table": "Examination",
+      "transform": "snapshot, every 4th row",
+      "rows": 201
+    },
+    {
+      "name": "Laboratory_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "thrombosis_prediction",
+      "origin_table": "Laboratory",
+      "transform": "snapshot, every 4th row",
+      "rows": 500
+    },
+    {
+      "name": "stg_Patient",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "thrombosis_prediction",
+      "origin_table": "Patient",
+      "transform": "staging, one column renamed",
+      "rows": 416
+    },
+    {
+      "name": "author",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "book_press",
+      "origin_table": "author",
+      "rows": 7
+    },
+    {
+      "name": "book",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "book_press",
+      "origin_table": "book",
+      "rows": 10
+    },
+    {
+      "name": "press",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "book_press",
+      "origin_table": "press",
+      "rows": 10
+    },
+    {
+      "name": "city",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "city_record",
+      "origin_table": "city",
+      "rows": 13
+    },
+    {
+      "name": "hosting_city",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "city_record",
+      "origin_table": "hosting_city",
+      "rows": 6
+    },
+    {
+      "name": "match",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "city_record",
+      "origin_table": "match",
+      "rows": 6
+    },
+    {
+      "name": "temperature",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "city_record",
+      "origin_table": "temperature",
+      "rows": 8
+    },
+    {
+      "name": "countries",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "country_language",
+      "origin_table": "countries",
+      "rows": 9
+    },
+    {
+      "name": "languages",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "country_language",
+      "origin_table": "languages",
+      "rows": 10
+    },
+    {
+      "name": "official_languages",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "country_language",
+      "origin_table": "official_languages",
+      "rows": 12
+    },
+    {
+      "name": "bank",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "loan_1",
+      "origin_table": "bank",
+      "rows": 4
+    },
+    {
+      "name": "customer",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "loan_1",
+      "origin_table": "customer",
+      "rows": 3
+    },
+    {
+      "name": "loan",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "loan_1",
+      "origin_table": "loan",
+      "rows": 3
+    },
+    {
+      "name": "Affiliated_With",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hospital_1",
+      "origin_table": "Affiliated_With",
+      "rows": 11
+    },
+    {
+      "name": "Appointment",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hospital_1",
+      "origin_table": "Appointment",
+      "rows": 9
+    },
+    {
+      "name": "Block",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hospital_1",
+      "origin_table": "Block",
+      "rows": 12
+    },
+    {
+      "name": "Department",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hospital_1",
+      "origin_table": "Department",
+      "rows": 3
+    },
+    {
+      "name": "Medication",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hospital_1",
+      "origin_table": "Medication",
+      "rows": 5
+    },
+    {
+      "name": "Nurse",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hospital_1",
+      "origin_table": "Nurse",
+      "rows": 3
+    },
+    {
+      "name": "On_Call",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hospital_1",
+      "origin_table": "On_Call",
+      "rows": 6
+    },
+    {
+      "name": "Patient_hospital_1",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hospital_1",
+      "origin_table": "Patient",
+      "rows": 4
+    },
+    {
+      "name": "Physician",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hospital_1",
+      "origin_table": "Physician",
+      "rows": 9
+    },
+    {
+      "name": "Prescribes",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hospital_1",
+      "origin_table": "Prescribes",
+      "rows": 3
+    },
+    {
+      "name": "Procedures",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hospital_1",
+      "origin_table": "Procedures",
+      "rows": 7
+    },
+    {
+      "name": "Room",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hospital_1",
+      "origin_table": "Room",
+      "rows": 36
+    },
+    {
+      "name": "Stay",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hospital_1",
+      "origin_table": "Stay",
+      "rows": 3
+    },
+    {
+      "name": "Trained_In",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hospital_1",
+      "origin_table": "Trained_In",
+      "rows": 15
+    },
+    {
+      "name": "Undergoes",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "hospital_1",
+      "origin_table": "Undergoes",
+      "rows": 6
+    },
+    {
+      "name": "people",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "perpetrator",
+      "origin_table": "people",
+      "rows": 11
+    },
+    {
+      "name": "perpetrator",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "perpetrator",
+      "origin_table": "perpetrator",
+      "rows": 5
+    },
+    {
+      "name": "artist",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_4",
+      "origin_table": "artist",
+      "rows": 7
+    },
+    {
+      "name": "music_festival",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_4",
+      "origin_table": "music_festival",
+      "rows": 9
+    },
+    {
+      "name": "volume",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_4",
+      "origin_table": "volume",
+      "rows": 10
+    }
+  ],
+  "built_at": "2026-12-06T21:28:50+05:30"
+}

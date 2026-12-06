@@ -1,0 +1,323 @@
+{
+  "dataset": "bird",
+  "db_id": "formula_1",
+  "level": "L1",
+  "seed": 42,
+  "original_tables": 13,
+  "total_tables": 50,
+  "near_duplicates": 11,
+  "unrelated": 26,
+  "ddl_tokens_approx": 3209,
+  "gold_checked": 55,
+  "empty_distractors": 7,
+  "distractors": [
+    {
+      "name": "races_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "formula_1",
+      "origin_table": "races",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 489
+    },
+    {
+      "name": "circuits_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "formula_1",
+      "origin_table": "circuits",
+      "transform": "snapshot, every 4th row",
+      "rows": 18
+    },
+    {
+      "name": "driverStandings_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "formula_1",
+      "origin_table": "driverStandings",
+      "transform": "backup, 2/3 of rows",
+      "rows": 500
+    },
+    {
+      "name": "circuits_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "formula_1",
+      "origin_table": "circuits",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 36
+    },
+    {
+      "name": "status_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "formula_1",
+      "origin_table": "status",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 67
+    },
+    {
+      "name": "stg_circuits",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "formula_1",
+      "origin_table": "circuits",
+      "transform": "staging, one column renamed",
+      "rows": 24
+    },
+    {
+      "name": "qualifying_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "formula_1",
+      "origin_table": "qualifying",
+      "transform": "snapshot, every 4th row",
+      "rows": 500
+    },
+    {
+      "name": "constructorResults_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "formula_1",
+      "origin_table": "constructorResults",
+      "transform": "snapshot, every 4th row",
+      "rows": 500
+    },
+    {
+      "name": "seasons_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "formula_1",
+      "origin_table": "seasons",
+      "transform": "backup, 2/3 of rows",
+      "rows": 45
+    },
+    {
+      "name": "lapTimes_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "formula_1",
+      "origin_table": "lapTimes",
+      "transform": "archive, every 3rd row",
+      "rows": 500
+    },
+    {
+      "name": "constructors_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "formula_1",
+      "origin_table": "constructors",
+      "transform": "archive, every 3rd row",
+      "rows": 69
+    },
+    {
+      "name": "branch",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "shop_membership",
+      "origin_table": "branch",
+      "rows": 8
+    },
+    {
+      "name": "member",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "shop_membership",
+      "origin_table": "member",
+      "rows": 10
+    },
+    {
+      "name": "membership_register_branch",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "shop_membership",
+      "origin_table": "membership_register_branch",
+      "rows": 8
+    },
+    {
+      "name": "purchase",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "shop_membership",
+      "origin_table": "purchase",
+      "rows": 8
+    },
+    {
+      "name": "Albums",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_2",
+      "origin_table": "Albums",
+      "rows": 0
+    },
+    {
+      "name": "Band",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_2",
+      "origin_table": "Band",
+      "rows": 0
+    },
+    {
+      "name": "Instruments",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_2",
+      "origin_table": "Instruments",
+      "rows": 0
+    },
+    {
+      "name": "Performance",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_2",
+      "origin_table": "Performance",
+      "rows": 0
+    },
+    {
+      "name": "Songs",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_2",
+      "origin_table": "Songs",
+      "rows": 0
+    },
+    {
+      "name": "Tracklists",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_2",
+      "origin_table": "Tracklists",
+      "rows": 0
+    },
+    {
+      "name": "Vocals",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_2",
+      "origin_table": "Vocals",
+      "rows": 0
+    },
+    {
+      "name": "aircraft",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "pilot_record",
+      "origin_table": "aircraft",
+      "rows": 7
+    },
+    {
+      "name": "pilot",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "pilot_record",
+      "origin_table": "pilot",
+      "rows": 5
+    },
+    {
+      "name": "pilot_record",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "pilot_record",
+      "origin_table": "pilot_record",
+      "rows": 6
+    },
+    {
+      "name": "artist",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_1",
+      "origin_table": "artist",
+      "rows": 6
+    },
+    {
+      "name": "files",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_1",
+      "origin_table": "files",
+      "rows": 6
+    },
+    {
+      "name": "genre",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_1",
+      "origin_table": "genre",
+      "rows": 6
+    },
+    {
+      "name": "song",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_1",
+      "origin_table": "song",
+      "rows": 6
+    },
+    {
+      "name": "bike",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "bike_racing",
+      "origin_table": "bike",
+      "rows": 6
+    },
+    {
+      "name": "cyclist",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "bike_racing",
+      "origin_table": "cyclist",
+      "rows": 8
+    },
+    {
+      "name": "cyclists_own_bikes",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "bike_racing",
+      "origin_table": "cyclists_own_bikes",
+      "rows": 14
+    },
+    {
+      "name": "event",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "news_report",
+      "origin_table": "event",
+      "rows": 5
+    },
+    {
+      "name": "journalist",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "news_report",
+      "origin_table": "journalist",
+      "rows": 11
+    },
+    {
+      "name": "news_report",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "news_report",
+      "origin_table": "news_report",
+      "rows": 7
+    },
+    {
+      "name": "Championship",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "institution_sports",
+      "origin_table": "Championship",
+      "rows": 4
+    },
+    {
+      "name": "institution",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "institution_sports",
+      "origin_table": "institution",
+      "rows": 5
+    }
+  ],
+  "built_at": "2026-12-06T21:27:23+05:30"
+}

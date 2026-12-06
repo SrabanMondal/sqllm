@@ -1,0 +1,365 @@
+{
+  "dataset": "bird",
+  "db_id": "financial",
+  "level": "L1",
+  "seed": 42,
+  "original_tables": 8,
+  "total_tables": 50,
+  "near_duplicates": 13,
+  "unrelated": 29,
+  "ddl_tokens_approx": 3144,
+  "gold_checked": 46,
+  "empty_distractors": 0,
+  "distractors": [
+    {
+      "name": "card_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "card",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 437
+    },
+    {
+      "name": "loan_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "loan",
+      "transform": "archive, every 3rd row",
+      "rows": 220
+    },
+    {
+      "name": "order_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "order",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 500
+    },
+    {
+      "name": "disp_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "disp",
+      "transform": "snapshot, every 4th row",
+      "rows": 500
+    },
+    {
+      "name": "district_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "district",
+      "transform": "archive, every 3rd row",
+      "rows": 25
+    },
+    {
+      "name": "stg_disp",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "disp",
+      "transform": "staging, one column renamed",
+      "rows": 500
+    },
+    {
+      "name": "client_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "client",
+      "transform": "backup, 2/3 of rows",
+      "rows": 500
+    },
+    {
+      "name": "district_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "district",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 38
+    },
+    {
+      "name": "order_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "order",
+      "transform": "archive, every 3rd row",
+      "rows": 500
+    },
+    {
+      "name": "stg_loan",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "loan",
+      "transform": "staging, one column renamed",
+      "rows": 223
+    },
+    {
+      "name": "card_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "card",
+      "transform": "snapshot, every 4th row",
+      "rows": 217
+    },
+    {
+      "name": "stg_district",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "district",
+      "transform": "staging, one column renamed",
+      "rows": 26
+    },
+    {
+      "name": "account_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "financial",
+      "origin_table": "account",
+      "transform": "backup, 2/3 of rows",
+      "rows": 500
+    },
+    {
+      "name": "happy_hour",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "coffee_shop",
+      "origin_table": "happy_hour",
+      "rows": 10
+    },
+    {
+      "name": "happy_hour_member",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "coffee_shop",
+      "origin_table": "happy_hour_member",
+      "rows": 6
+    },
+    {
+      "name": "member",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "coffee_shop",
+      "origin_table": "member",
+      "rows": 10
+    },
+    {
+      "name": "shop",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "coffee_shop",
+      "origin_table": "shop",
+      "rows": 10
+    },
+    {
+      "name": "attendance",
+      "kind": "unrelated",
+      "origin_dataset": "bird",
+      "origin_db": "student_club",
+      "origin_table": "attendance",
+      "rows": 326
+    },
+    {
+      "name": "budget",
+      "kind": "unrelated",
+      "origin_dataset": "bird",
+      "origin_db": "student_club",
+      "origin_table": "budget",
+      "rows": 52
+    },
+    {
+      "name": "event",
+      "kind": "unrelated",
+      "origin_dataset": "bird",
+      "origin_db": "student_club",
+      "origin_table": "event",
+      "rows": 42
+    },
+    {
+      "name": "expense",
+      "kind": "unrelated",
+      "origin_dataset": "bird",
+      "origin_db": "student_club",
+      "origin_table": "expense",
+      "rows": 32
+    },
+    {
+      "name": "income",
+      "kind": "unrelated",
+      "origin_dataset": "bird",
+      "origin_db": "student_club",
+      "origin_table": "income",
+      "rows": 36
+    },
+    {
+      "name": "major",
+      "kind": "unrelated",
+      "origin_dataset": "bird",
+      "origin_db": "student_club",
+      "origin_table": "major",
+      "rows": 113
+    },
+    {
+      "name": "member_student_club",
+      "kind": "unrelated",
+      "origin_dataset": "bird",
+      "origin_db": "student_club",
+      "origin_table": "member",
+      "rows": 33
+    },
+    {
+      "name": "zip_code",
+      "kind": "unrelated",
+      "origin_dataset": "bird",
+      "origin_db": "student_club",
+      "origin_table": "zip_code",
+      "rows": 500
+    },
+    {
+      "name": "member_party_people",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "party_people",
+      "origin_table": "member",
+      "rows": 15
+    },
+    {
+      "name": "party",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "party_people",
+      "origin_table": "party",
+      "rows": 5
+    },
+    {
+      "name": "party_events",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "party_people",
+      "origin_table": "party_events",
+      "rows": 8
+    },
+    {
+      "name": "region",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "party_people",
+      "origin_table": "region",
+      "rows": 5
+    },
+    {
+      "name": "country",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "car_racing",
+      "origin_table": "country",
+      "rows": 6
+    },
+    {
+      "name": "driver",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "car_racing",
+      "origin_table": "driver",
+      "rows": 10
+    },
+    {
+      "name": "team",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "car_racing",
+      "origin_table": "team",
+      "rows": 12
+    },
+    {
+      "name": "team_driver",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "car_racing",
+      "origin_table": "team_driver",
+      "rows": 10
+    },
+    {
+      "name": "list",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "student_1",
+      "origin_table": "list",
+      "rows": 60
+    },
+    {
+      "name": "teachers",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "student_1",
+      "origin_table": "teachers",
+      "rows": 12
+    },
+    {
+      "name": "Customers",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "vehicle_rent",
+      "origin_table": "Customers",
+      "rows": 5
+    },
+    {
+      "name": "Discount",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "vehicle_rent",
+      "origin_table": "Discount",
+      "rows": 5
+    },
+    {
+      "name": "Renting_history",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "vehicle_rent",
+      "origin_table": "Renting_history",
+      "rows": 7
+    },
+    {
+      "name": "Vehicles",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "vehicle_rent",
+      "origin_table": "Vehicles",
+      "rows": 7
+    },
+    {
+      "name": "architect",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "architecture",
+      "origin_table": "architect",
+      "rows": 5
+    },
+    {
+      "name": "bridge",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "architecture",
+      "origin_table": "bridge",
+      "rows": 15
+    },
+    {
+      "name": "mill",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "architecture",
+      "origin_table": "mill",
+      "rows": 6
+    }
+  ],
+  "built_at": "2026-12-06T21:26:28+05:30"
+}

@@ -1,0 +1,373 @@
+{
+  "dataset": "bird",
+  "db_id": "european_football_2",
+  "level": "L1",
+  "seed": 42,
+  "original_tables": 7,
+  "total_tables": 50,
+  "near_duplicates": 13,
+  "unrelated": 30,
+  "ddl_tokens_approx": 7803,
+  "gold_checked": 31,
+  "empty_distractors": 7,
+  "distractors": [
+    {
+      "name": "Player_Attributes_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "european_football_2",
+      "origin_table": "Player_Attributes",
+      "transform": "archive, every 3rd row",
+      "rows": 500
+    },
+    {
+      "name": "Country_v2",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "european_football_2",
+      "origin_table": "Country",
+      "transform": "v2, one column dropped and one renamed",
+      "rows": 6
+    },
+    {
+      "name": "stg_Player_Attributes",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "european_football_2",
+      "origin_table": "Player_Attributes",
+      "transform": "staging, one column renamed",
+      "rows": 500
+    },
+    {
+      "name": "Team_Attributes_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "european_football_2",
+      "origin_table": "Team_Attributes",
+      "transform": "snapshot, every 4th row",
+      "rows": 364
+    },
+    {
+      "name": "Player_Attributes_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "european_football_2",
+      "origin_table": "Player_Attributes",
+      "transform": "snapshot, every 4th row",
+      "rows": 500
+    },
+    {
+      "name": "Team_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "european_football_2",
+      "origin_table": "Team",
+      "transform": "snapshot, every 4th row",
+      "rows": 83
+    },
+    {
+      "name": "Match_snapshot",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "european_football_2",
+      "origin_table": "Match",
+      "transform": "snapshot, every 4th row",
+      "rows": 500
+    },
+    {
+      "name": "Team_Attributes_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "european_football_2",
+      "origin_table": "Team_Attributes",
+      "transform": "backup, 2/3 of rows",
+      "rows": 500
+    },
+    {
+      "name": "Country_archive_2019",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "european_football_2",
+      "origin_table": "Country",
+      "transform": "archive, every 3rd row",
+      "rows": 3
+    },
+    {
+      "name": "stg_Match",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "european_football_2",
+      "origin_table": "Match",
+      "transform": "staging, one column renamed",
+      "rows": 500
+    },
+    {
+      "name": "stg_Team_Attributes",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "european_football_2",
+      "origin_table": "Team_Attributes",
+      "transform": "staging, one column renamed",
+      "rows": 486
+    },
+    {
+      "name": "stg_Player",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "european_football_2",
+      "origin_table": "Player",
+      "transform": "staging, one column renamed",
+      "rows": 500
+    },
+    {
+      "name": "Team_backup",
+      "kind": "near_duplicate",
+      "origin_dataset": "bird",
+      "origin_db": "european_football_2",
+      "origin_table": "Team",
+      "transform": "backup, 2/3 of rows",
+      "rows": 198
+    },
+    {
+      "name": "City",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "address_1",
+      "origin_table": "City",
+      "rows": 31
+    },
+    {
+      "name": "Direct_distance",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "address_1",
+      "origin_table": "Direct_distance",
+      "rows": 119
+    },
+    {
+      "name": "Student",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "address_1",
+      "origin_table": "Student",
+      "rows": 34
+    },
+    {
+      "name": "Cartoon",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "tvshow",
+      "origin_table": "Cartoon",
+      "rows": 12
+    },
+    {
+      "name": "TV_Channel",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "tvshow",
+      "origin_table": "TV_Channel",
+      "rows": 15
+    },
+    {
+      "name": "TV_series",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "tvshow",
+      "origin_table": "TV_series",
+      "rows": 12
+    },
+    {
+      "name": "CLASS",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "college_1",
+      "origin_table": "CLASS",
+      "rows": 13
+    },
+    {
+      "name": "COURSE",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "college_1",
+      "origin_table": "COURSE",
+      "rows": 6
+    },
+    {
+      "name": "DEPARTMENT",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "college_1",
+      "origin_table": "DEPARTMENT",
+      "rows": 11
+    },
+    {
+      "name": "EMPLOYEE",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "college_1",
+      "origin_table": "EMPLOYEE",
+      "rows": 37
+    },
+    {
+      "name": "ENROLL",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "college_1",
+      "origin_table": "ENROLL",
+      "rows": 6
+    },
+    {
+      "name": "PROFESSOR",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "college_1",
+      "origin_table": "PROFESSOR",
+      "rows": 22
+    },
+    {
+      "name": "STUDENT_college_1",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "college_1",
+      "origin_table": "STUDENT",
+      "rows": 8
+    },
+    {
+      "name": "Albums",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_2",
+      "origin_table": "Albums",
+      "rows": 0
+    },
+    {
+      "name": "Band",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_2",
+      "origin_table": "Band",
+      "rows": 0
+    },
+    {
+      "name": "Instruments",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_2",
+      "origin_table": "Instruments",
+      "rows": 0
+    },
+    {
+      "name": "Performance",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_2",
+      "origin_table": "Performance",
+      "rows": 0
+    },
+    {
+      "name": "Songs",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_2",
+      "origin_table": "Songs",
+      "rows": 0
+    },
+    {
+      "name": "Tracklists",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_2",
+      "origin_table": "Tracklists",
+      "rows": 0
+    },
+    {
+      "name": "Vocals",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "music_2",
+      "origin_table": "Vocals",
+      "rows": 0
+    },
+    {
+      "name": "Claim_Headers",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "insurance_and_eClaims",
+      "origin_table": "Claim_Headers",
+      "rows": 15
+    },
+    {
+      "name": "Claims_Documents",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "insurance_and_eClaims",
+      "origin_table": "Claims_Documents",
+      "rows": 14
+    },
+    {
+      "name": "Claims_Processing",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "insurance_and_eClaims",
+      "origin_table": "Claims_Processing",
+      "rows": 15
+    },
+    {
+      "name": "Claims_Processing_Stages",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "insurance_and_eClaims",
+      "origin_table": "Claims_Processing_Stages",
+      "rows": 2
+    },
+    {
+      "name": "Customers",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "insurance_and_eClaims",
+      "origin_table": "Customers",
+      "rows": 15
+    },
+    {
+      "name": "Policies",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "insurance_and_eClaims",
+      "origin_table": "Policies",
+      "rows": 15
+    },
+    {
+      "name": "Staff",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "insurance_and_eClaims",
+      "origin_table": "Staff",
+      "rows": 15
+    },
+    {
+      "name": "furniture",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "manufacturer",
+      "origin_table": "furniture",
+      "rows": 7
+    },
+    {
+      "name": "furniture_manufacte",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "manufacturer",
+      "origin_table": "furniture_manufacte",
+      "rows": 5
+    },
+    {
+      "name": "manufacturer",
+      "kind": "unrelated",
+      "origin_dataset": "spider",
+      "origin_db": "manufacturer",
+      "origin_table": "manufacturer",
+      "rows": 7
+    }
+  ],
+  "built_at": "2026-12-06T21:25:14+05:30"
+}

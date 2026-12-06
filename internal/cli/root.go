@@ -18,6 +18,7 @@ func NewRootCommand() *cobra.Command {
 		newEvalCommand(),
 		newBirdEvalCommand(),
 		newBirdFetchCommand(),
+		newBenchBuildCommand(),
 		newListCommand(),
 		newSearchCommand(),
 		newExportCommand(),
