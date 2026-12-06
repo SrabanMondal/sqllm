@@ -186,6 +186,20 @@ func TestRenderTableContextProfilesToggle(t *testing.T) {
 	}
 	store := &memStore{tables: []db.TableSchema{tbl, {TableName: "city", Intent: "cities"}}}
 
+	// A profile made under a looser mode is cut down to the run's mode.
+	email := db.ColumnData{Name: "contact_email", Type: "TEXT", Profile: &db.ColumnProfile{
+		Privacy: db.PrivacySamplesUnmasked, SampledRows: 4, DistinctCount: 2,
+		TopValues: []db.ValueCount{{Value: "a@b.com", Count: 2}}, Min: "a@b.com", Max: "z@b.com"}}
+	if got := renderColumnLine(email, tableRenderOptions{Profiles: true, Privacy: db.PrivacySamples}); strings.Contains(got, "@") {
+		t.Errorf("samples mode leaked a value from an unmasked profile: %s", got)
+	}
+	if got := renderColumnLine(email, tableRenderOptions{Profiles: true, Privacy: db.PrivacyShape}); strings.Contains(got, "@") {
+		t.Errorf("shape mode leaked a value: %s", got)
+	}
+	if got := renderColumnLine(email, tableRenderOptions{Profiles: true, Privacy: db.PrivacySamplesUnmasked}); !strings.Contains(got, "a@b.com") {
+		t.Errorf("samples-unmasked should keep values: %s", got)
+	}
+
 	off := renderTableContext(tbl, intentsFromTables(store.tables), tableRenderOptions{})
 	if legacy := buildFullTableContext(tbl, store); off != legacy {
 		t.Fatalf("profiles off must match the legacy renderer\n off: %q\nlegacy: %q", off, legacy)
