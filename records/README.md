@@ -12,6 +12,7 @@ provider failed) are excluded from accuracy and counted separately.
 | Date | Record | Model | Questions | full_agent | full_schema |
 |---|---|---|---|---|---|
 | 2026-12-01 | [BIRD-60 baseline](2026-12-01-bird60-nemotron-baseline.md) | nemotron-3-ultra-550b (free router) | 60 | 20.0% | 41.7% |
+| 2026-12-06 | [Schema scaling, before](2026-12-06-scale-before-haiku.md) | claude-haiku-5-5 | 60 x 4 levels | 41.7% → 31.7% | 51.7% → 53.3% |
 
 ## How to add a record
 
