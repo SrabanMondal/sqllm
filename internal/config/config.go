@@ -61,6 +61,9 @@ type Profile struct {
 	Anthropic   AnthropicProfile `yaml:"anthropic,omitempty" json:"anthropic,omitempty"`
 	Embedding   EmbeddingProfile `yaml:"embedding" json:"embedding"`
 	Models      Models           `yaml:"models" json:"models"`
+	// Privacy decides how much real data column profiles hold and so how
+	// much can reach a model: samples (default when empty), shape or schema.
+	Privacy string `yaml:"privacy,omitempty" json:"privacy,omitempty"`
 }
 
 type globalConfig struct {

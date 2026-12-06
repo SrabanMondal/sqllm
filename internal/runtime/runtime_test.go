@@ -79,6 +79,22 @@ func TestResolveAnthropicProfileWithLocalEmbeddings(t *testing.T) {
 	}
 }
 
+func TestResolvePrivacy(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("SQLLM_API_KEY", "k")
+	rt, err := ResolveRuntime(parseProfile(t, openAIProfileYAML))
+	if err != nil || rt.Privacy != "samples" {
+		t.Fatalf("default privacy: %v %v", rt, err)
+	}
+	rt, err = ResolveRuntime(parseProfile(t, openAIProfileYAML+"privacy: shape\n"))
+	if err != nil || rt.Privacy != "shape" {
+		t.Fatalf("shape privacy: %v %v", rt, err)
+	}
+	if _, err := ResolveRuntime(parseProfile(t, openAIProfileYAML+"privacy: all\n")); err == nil {
+		t.Fatal("unknown privacy mode accepted")
+	}
+}
+
 func TestResolveOpenAIProfile(t *testing.T) {
 	isolateHome(t)
 	t.Setenv("SQLLM_API_KEY", "router-key")

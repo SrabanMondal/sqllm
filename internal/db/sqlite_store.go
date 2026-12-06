@@ -92,6 +92,15 @@ func (s *SQLiteStore) InitSchema() error {
 		return err
 	}
 
+	// Column profiles (JSON) and the privacy mode they were made with. Old
+	// stores get both columns empty, which reads as "not profiled yet".
+	if err := s.ensureColumnExists("columns", "profile", "TEXT"); err != nil {
+		return err
+	}
+	if err := s.ensureColumnExists("tables", "profile_privacy", "TEXT"); err != nil {
+		return err
+	}
+
 	return s.ensureEmbeddingBlobColumn()
 }
 
@@ -107,15 +116,15 @@ func (s *SQLiteStore) SaveTables(schemas []TableSchema) error {
 	}
 	defer tx.Rollback() // rollbacks if not committed
 
-	stmtTable, err := tx.Prepare("INSERT INTO tables (name, label, intent, intent_source, intent_confidence, hash) VALUES (?, ?, ?, ?, ?, ?)")
+	stmtTable, err := tx.Prepare("INSERT INTO tables (name, label, intent, intent_source, intent_confidence, hash, profile_privacy) VALUES (?, ?, ?, ?, ?, ?, ?)")
 	if err != nil {
 		return err
 	}
 	defer stmtTable.Close()
 
-	stmtCol, err := tx.Prepare(`INSERT INTO columns 
-		(table_id, name, type, not_null, default_value, primary_key, is_foreign_key, ref_table, ref_column, semantic_hint) 
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	stmtCol, err := tx.Prepare(`INSERT INTO columns
+		(table_id, name, type, not_null, default_value, primary_key, is_foreign_key, ref_table, ref_column, semantic_hint, profile)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -132,14 +141,27 @@ func (s *SQLiteStore) SaveTables(schemas []TableSchema) error {
 			return err
 		}
 
-		res, err := stmtTable.Exec(ts.TableName, ts.Label, ts.Intent, ts.IntentSource, ts.IntentConfidence, ts.SchemaHash)
+		// A table saved with profiles keeps the mode they were made with;
+		// without profiles it reads as "not profiled yet".
+		var privacy any
+		for _, col := range ts.Columns {
+			if col.Profile != nil && col.Profile.Privacy != "" {
+				privacy = col.Profile.Privacy
+				break
+			}
+		}
+		res, err := stmtTable.Exec(ts.TableName, ts.Label, ts.Intent, ts.IntentSource, ts.IntentConfidence, ts.SchemaHash, privacy)
 		if err != nil {
 			return err
 		}
 		tableID, _ := res.LastInsertId()
 
 		for _, col := range ts.Columns {
-			_, err = stmtCol.Exec(tableID, col.Name, col.Type, col.NotNull, col.DefaultVal, col.PrimaryKey, col.IsForeignKey, col.RefTable, col.RefColumn, col.SemanticHint)
+			prof, err := encodeProfile(col.Profile)
+			if err != nil {
+				return fmt.Errorf("encode profile %s.%s: %w", ts.TableName, col.Name, err)
+			}
+			_, err = stmtCol.Exec(tableID, col.Name, col.Type, col.NotNull, col.DefaultVal, col.PrimaryKey, col.IsForeignKey, col.RefTable, col.RefColumn, col.SemanticHint, prof)
 			if err != nil {
 				return err
 			}
@@ -333,11 +355,29 @@ func (s *SQLiteStore) getTablesInternal(query string, args ...any) ([]TableSchem
 		tableMap[id] = ts
 	}
 
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
 	// --- Load columns ---
-	cRows, err := s.DB.Query(`
-		SELECT table_id, name, type, not_null, default_value, primary_key, is_foreign_key, ref_table, ref_column, semantic_hint 
-		FROM columns
-	`)
+	// Few tables (GetTableByName, top-k search): load only their columns.
+	colQuery := `
+		SELECT table_id, name, type, not_null, default_value, primary_key, is_foreign_key, ref_table, ref_column, semantic_hint, profile
+		FROM columns`
+	var colArgs []any
+	if len(tableMap) == 0 {
+		return []TableSchema{}, nil
+	}
+	if len(tableMap) <= 200 {
+		ph := make([]string, 0, len(tableMap))
+		for id := range tableMap {
+			ph = append(ph, "?")
+			colArgs = append(colArgs, id)
+		}
+		colQuery += " WHERE table_id IN (" + strings.Join(ph, ",") + ")"
+	}
+	colQuery += " ORDER BY table_id, id"
+	cRows, err := s.DB.Query(colQuery, colArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -346,7 +386,7 @@ func (s *SQLiteStore) getTablesInternal(query string, args ...any) ([]TableSchem
 	for cRows.Next() {
 		var tID int64
 		var col ColumnData
-		var def, refT, refC, sem sql.NullString
+		var def, refT, refC, sem, prof sql.NullString
 
 		if err := cRows.Scan(
 			&tID,
@@ -359,8 +399,19 @@ func (s *SQLiteStore) getTablesInternal(query string, args ...any) ([]TableSchem
 			&refT,
 			&refC,
 			&sem,
+			&prof,
 		); err != nil {
 			return nil, err
+		}
+		if _, ok := tableMap[tID]; !ok {
+			continue
+		}
+		if prof.Valid {
+			p, err := decodeProfile(prof.String)
+			if err != nil {
+				return nil, fmt.Errorf("decode profile of column %q: %w", col.Name, err)
+			}
+			col.Profile = p
 		}
 
 		if def.Valid {

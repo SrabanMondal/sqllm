@@ -81,6 +81,7 @@ type birdEvalOptions struct {
 	LedgerPath    string
 	Profiles      bool
 	ContextBudget int
+	Privacy       string // column profile privacy mode
 }
 
 func newBirdEvalCommand() *cobra.Command {
@@ -137,6 +138,7 @@ excluded from accuracy instead of being counted as wrong answers.`,
 	cmd.Flags().StringVar(&opts.LedgerPath, "ledger", "", "Spend ledger shared by all runs (default: spend-ledger.jsonl next to --out)")
 	cmd.Flags().BoolVar(&opts.Profiles, "profiles", true, "Show column profiles (values, ranges, NULL shares) in the schema context of routed and full_schema")
 	cmd.Flags().IntVar(&opts.ContextBudget, "context-budget", DefaultContextBudget, "Schema-context budget in estimated tokens for routed mode: the whole schema when it fits, else the most relevant tables")
+	cmd.Flags().StringVar(&opts.Privacy, "privacy", "samples", "Column profile privacy mode: samples, shape or schema")
 	_ = cmd.MarkFlagRequired("questions")
 	_ = cmd.MarkFlagRequired("db-root")
 	return cmd
@@ -239,7 +241,7 @@ func runBirdEval(opts birdEvalOptions) error {
 			}
 		}
 		for dbID, qs := range pendingByDB {
-			store, cleanup, err := prepareBirdStore(ds, dbID, opts.WorkDir, askClient, rt.Models.Embedding, log)
+			store, cleanup, err := prepareBirdStore(ds, dbID, opts.WorkDir, askClient, rt.Models.Embedding, opts.Privacy, log)
 			if err != nil {
 				return err
 			}
@@ -293,7 +295,7 @@ func runBirdEval(opts birdEvalOptions) error {
 			continue
 		}
 
-		store, cleanup, err := prepareBirdStore(ds, dbID, opts.WorkDir, askClient, rt.Models.Embedding, log)
+		store, cleanup, err := prepareBirdStore(ds, dbID, opts.WorkDir, askClient, rt.Models.Embedding, opts.Privacy, log)
 		if err != nil {
 			return err
 		}
