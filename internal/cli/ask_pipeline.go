@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"database/sql"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -35,6 +36,17 @@ type AskPipelineInput struct {
 	// RenderProfiles adds column profiles (values, ranges, NULL shares) to
 	// the schema context of the routed and full_schema modes.
 	RenderProfiles bool
+	// TargetDB is the read-only connection to the user's database, used by
+	// the agent's tools. RunAskPipeline sets it (and DBType) before calling
+	// the strategy.
+	TargetDB *sql.DB
+	DBType   string
+	// Privacy is the privacy mode the agent's value tools obey (db.Privacy*);
+	// empty means Runtime.Privacy, then samples.
+	Privacy string
+	// Agent holds the agent mode's per-question budgets; zero fields use the
+	// defaults.
+	Agent AgentBudget
 }
 
 func (in AskPipelineInput) plainClient() llm.Client {
@@ -130,6 +142,8 @@ func RunAskPipeline(input AskPipelineInput) (*AskPipelineResult, error) {
 		return nil, err
 	}
 	defer targetDB.Close()
+	input.TargetDB = targetDB
+	input.DBType = dbType
 
 	generationModel := input.Runtime.Models.SQL
 	log.Info("received query", "query", input.Query, "mode", strategy.Name())

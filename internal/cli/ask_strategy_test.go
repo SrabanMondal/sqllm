@@ -68,7 +68,7 @@ func TestParseAskPipelineMode(t *testing.T) {
 			t.Errorf("ParseAskPipelineMode(%q) = %q, %v; want %q", c.in, got, err, c.want)
 		}
 	}
-	for _, bad := range []string{"", "agent", "FULL_AGENT"} {
+	for _, bad := range []string{"", "agents", "FULL_AGENT"} {
 		if _, err := ParseAskPipelineMode(bad); err == nil {
 			t.Errorf("ParseAskPipelineMode(%q) should fail", bad)
 		}
@@ -81,7 +81,7 @@ func TestStrategyRegistryMatchesNames(t *testing.T) {
 			t.Errorf("registry key %q holds strategy named %q", name, s.Name())
 		}
 	}
-	if got := strings.Join(AskModeNames(), ","); got != "full_schema,legacy_agent,legacy_no_agent,legacy_single_shot,routed" {
+	if got := strings.Join(AskModeNames(), ","); got != "agent,full_schema,legacy_agent,legacy_no_agent,legacy_single_shot,routed" {
 		t.Errorf("AskModeNames() = %s", got)
 	}
 	s, err := lookupStrategy("")

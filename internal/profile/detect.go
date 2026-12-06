@@ -47,6 +47,14 @@ var keySuffixes = []string{"_id", "_key", "_code", "_type", "_description", "_co
 // idNames are identifiers that are personal in themselves, even ending in _id.
 var idNames = []string{"ssn", "national_id", "nationalid", "tax_id", "taxpayer_id", "passport"}
 
+// PersonalName reports whether a column name looks like personal data (the
+// same rule profiling uses to mask a column).
+func PersonalName(name string) bool { return personalName(name) }
+
+// LooksPersonalValue reports whether one value looks like an email address or
+// a phone number.
+func LooksPersonalValue(s string) bool { return looksPersonal(s) }
+
 // personalName reports whether a column name looks like personal data.
 func personalName(name string) bool {
 	n := normaliseName(name)
