@@ -160,7 +160,9 @@ func (s resultStats) issues(privacy string) []resultIssue {
 			what + " NULL or blank in every row. Check that it comes from the right table and join.",
 			"all-NULL column"})
 	}
-	if s.grouped || s.rows > 1 {
+	// Only GROUP BY results: a plain list may legitimately hold NULL labels
+	// that the expected answer keeps.
+	if s.grouped && s.rows > 1 {
 		for i, c := range s.cols {
 			if !s.label[i] || s.blank[i] == 0 || s.blank[i] == s.rows {
 				continue

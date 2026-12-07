@@ -38,6 +38,8 @@ func TestResultChecksFire(t *testing.T) {
 		"SELECT status, COUNT(*) FROM orders WHERE status IS NOT NULL GROUP BY status",
 		"SELECT COUNT(*) FROM orders",
 		"SELECT id, CASE WHEN id = 1 THEN NULL ELSE amount END FROM orders",
+		// a plain list (no GROUP BY) may keep NULL labels
+		"SELECT id, status FROM orders",
 	} {
 		e := agentEnvFor(t, db.PrivacySamples)
 		if out := e.submitSQL(q); out.FinalSQL != q || len(e.checks.fired) != 0 {
