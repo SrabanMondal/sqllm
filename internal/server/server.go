@@ -39,6 +39,20 @@ type Info struct {
 	Privacy  string
 	// Replay is true when answers are recorded ones played back, not live.
 	Replay bool
+	// Providers are the model providers questions may be sent to, in the
+	// order they are tried (Model is the first one's model).
+	Providers []ProviderInfo
+}
+
+// ProviderInfo is one model provider that answers questions.
+type ProviderInfo struct {
+	// Name is the profile name (done.provider refers to it).
+	Name  string `json:"name"`
+	Model string `json:"model"`
+	// Label is a short name for people, such as "Groq".
+	Label string `json:"label"`
+	// Free is true when the model's price is known to be zero.
+	Free bool `json:"free,omitempty"`
 }
 
 // InfoProvider supplies Info for GET /api/info.
@@ -178,6 +192,8 @@ type InfoResponse struct {
 	Replay   bool       `json:"replay,omitempty"`
 	Examples []string   `json:"examples"`
 	Budget   BudgetInfo `json:"budget"`
+	// Providers lists the model providers in the order they are tried.
+	Providers []ProviderInfo `json:"providers,omitempty"`
 }
 
 // BudgetInfo is today's spend against the daily cap (both 0 with no ledger).
@@ -196,9 +212,10 @@ func (s *Server) handleInfo(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(InfoResponse{
 		Database: in.Database, Tables: in.Tables, Model: in.Model, Privacy: in.Privacy,
-		Replay:   in.Replay,
-		Examples: s.cfg.Examples,
-		Budget:   BudgetInfo{SpentTodayUSD: spent, DailyCapUSD: capUSD},
+		Replay:    in.Replay,
+		Examples:  s.cfg.Examples,
+		Budget:    BudgetInfo{SpentTodayUSD: spent, DailyCapUSD: capUSD},
+		Providers: in.Providers,
 	})
 }
 

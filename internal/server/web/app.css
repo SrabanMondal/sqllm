@@ -309,6 +309,9 @@ button { font: inherit; }
 /* Notes about the run (retries, a recorded answer): muted, no number. */
 .step.is-status .step-summary { color: var(--muted); font-style: italic; }
 
+/* Steps of a provider that gave up before the next one took over. */
+.step.is-superseded { opacity: 0.55; }
+
 .tag-recorded {
   padding: 0 0.5rem;
   border: 1px solid var(--line);
