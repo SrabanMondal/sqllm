@@ -25,6 +25,7 @@ var forbiddenSQLKeywordRe = regexp.MustCompile(`\b(insert|update|delete|drop|tru
 func newAskCommand() *cobra.Command {
 	var runFlag bool
 	var modeFlag string
+	var profilesFlag bool
 
 	cmd := &cobra.Command{
 		Use:   "ask [question]",
@@ -85,6 +86,8 @@ func newAskCommand() *cobra.Command {
 				EnableExecution: runFlag,
 				Log:             log,
 				Mode:            mode,
+				RenderProfiles:  profilesFlag,
+				Privacy:         rt.Privacy,
 			})
 			if err != nil {
 				return err
@@ -106,6 +109,7 @@ func newAskCommand() *cobra.Command {
 
 	cmd.Flags().BoolVar(&runFlag, "run", false, "Execute generated SQL on a read-only connection to the configured database")
 	cmd.Flags().StringVar(&modeFlag, "mode", string(DefaultAskMode), "Generation mode: "+strings.Join(AskModeNames(), ", "))
+	cmd.Flags().BoolVar(&profilesFlag, "profiles", true, "Show column profiles from scan (values, ranges, NULL shares) in the schema context of agent, routed and full_schema")
 
 	return cmd
 }

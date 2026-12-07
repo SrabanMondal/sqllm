@@ -16,6 +16,7 @@ import (
 
 	"github.com/SrabanMondal/text2sql/internal/bench"
 	"github.com/SrabanMondal/text2sql/internal/config"
+	"github.com/SrabanMondal/text2sql/internal/db"
 	"github.com/SrabanMondal/text2sql/internal/llm"
 	runtimecfg "github.com/SrabanMondal/text2sql/internal/runtime"
 	"github.com/lmittmann/tint"
@@ -33,21 +34,24 @@ const (
 )
 
 type birdCaseResult struct {
-	QuestionID      int      `json:"question_id"`
-	DBID            string   `json:"db_id"`
-	Difficulty      string   `json:"difficulty"`
-	Mode            string   `json:"mode"`
-	Evidence        bool     `json:"evidence"`
-	Model           string   `json:"model"`
-	Status          string   `json:"status"`
-	PredSQL         string   `json:"pred_sql,omitempty"`
-	GoldSQL         string   `json:"gold_sql"`
-	Error           string   `json:"error,omitempty"`
-	LatencyMs       int64    `json:"latency_ms"`
-	Iterations      int      `json:"iterations"`
-	ToolCalls       []string `json:"tool_calls,omitempty"`
-	RetrievedTables []string `json:"retrieved_tables,omitempty"`
-	ContextTokens   int      `json:"context_tokens,omitempty"` // estimated schema-context tokens (routed, full_schema)
+	QuestionID int    `json:"question_id"`
+	DBID       string `json:"db_id"`
+	Difficulty string `json:"difficulty"`
+	Mode       string `json:"mode"`
+	Evidence   bool   `json:"evidence"`
+	Model      string `json:"model"`
+	// Variant lists the non-default settings the mode ran with (see
+	// birdEvalOptions.variant); empty for default settings.
+	Variant          string   `json:"variant,omitempty"`
+	Status           string   `json:"status"`
+	PredSQL          string   `json:"pred_sql,omitempty"`
+	GoldSQL          string   `json:"gold_sql"`
+	Error            string   `json:"error,omitempty"`
+	LatencyMs        int64    `json:"latency_ms"`
+	Iterations       int      `json:"iterations"`
+	ToolCalls        []string `json:"tool_calls,omitempty"`
+	RetrievedTables  []string `json:"retrieved_tables,omitempty"`
+	ContextTokens    int      `json:"context_tokens,omitempty"` // estimated schema-context tokens (routed, full_schema)
 	LLMRequests      int64    `json:"llm_requests"`
 	PromptTokens     int64    `json:"prompt_tokens"`
 	CompletionTokens int64    `json:"completion_tokens"`
@@ -57,7 +61,48 @@ type birdCaseResult struct {
 }
 
 func (r birdCaseResult) key() string {
-	return fmt.Sprintf("%s|%d|%t|%s", canonicalModeName(r.Mode), r.QuestionID, r.Evidence, r.Model)
+	k := fmt.Sprintf("%s|%d|%t|%s", canonicalModeName(r.Mode), r.QuestionID, r.Evidence, r.Model)
+	if r.Variant != "" {
+		k += "|" + r.Variant
+	}
+	return k
+}
+
+// variant names the settings that change a mode's answers, so results run
+// with different settings in one --out file never stand in for each other
+// on resume or in the summary. Default values are left out, so the keys of
+// default runs (and of files written before variants existed) are unchanged.
+func (o birdEvalOptions) variant(mode AskPipelineMode) string {
+	var parts []string
+	switch mode {
+	case AskModeRouted, AskModeFullSchema, AskModeAgent:
+		if !o.Profiles {
+			parts = append(parts, "profiles=off")
+		}
+		if p := strings.TrimSpace(o.Privacy); p != "" && p != db.PrivacySamples {
+			parts = append(parts, "privacy="+p)
+		}
+	}
+	if (mode == AskModeRouted || mode == AskModeAgent) && o.ContextBudget > 0 && o.ContextBudget != DefaultContextBudget {
+		parts = append(parts, fmt.Sprintf("context=%d", o.ContextBudget))
+	}
+	if mode == AskModeAgent {
+		if o.Agent.MaxTurns > 0 && o.Agent.MaxTurns != DefaultAgentMaxTurns {
+			parts = append(parts, fmt.Sprintf("turns=%d", o.Agent.MaxTurns))
+		}
+		if o.Agent.MaxCostUSD > 0 && o.Agent.MaxCostUSD != DefaultAgentMaxCostUSD {
+			parts = append(parts, fmt.Sprintf("usd=%g", o.Agent.MaxCostUSD))
+		}
+		if o.Agent.MaxWall > 0 && o.Agent.MaxWall != DefaultAgentMaxWall {
+			parts = append(parts, "wall="+o.Agent.MaxWall.String())
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+// caseKey is the resume key of one question under one mode in this run.
+func (o birdEvalOptions) caseKey(mode AskPipelineMode, qid int, model string) string {
+	return birdCaseResult{Mode: string(mode), QuestionID: qid, Evidence: o.Evidence, Model: model, Variant: o.variant(mode)}.key()
 }
 
 type birdEvalOptions struct {
@@ -126,7 +171,7 @@ excluded from accuracy instead of being counted as wrong answers.`,
 	cmd.Flags().IntVar(&opts.Sample, "sample", 60, "Number of questions, stratified by database (0 = all)")
 	cmd.Flags().Int64Var(&opts.Seed, "seed", 42, "Random seed for the sample")
 	cmd.Flags().BoolVar(&opts.Evidence, "evidence", true, "Append BIRD's evidence (business definitions) to each question")
-	cmd.Flags().StringVar(&modes, "modes", string(AskModeLegacyAgent)+","+string(AskModeFullSchema),
+	cmd.Flags().StringVar(&modes, "modes", string(AskModeAgent),
 		"Comma-separated modes: "+strings.Join(AskModeNames(), ", ")+" (old names full_agent, single_shot, no_agent still accepted)")
 	cmd.Flags().IntVar(&opts.MaxPerHour, "max-per-hour", 0, "Pace chat requests to at most this many per hour (0 = no pacing)")
 	cmd.Flags().DurationVar(&opts.QueryTimeout, "query-timeout", 60*time.Second, "Timeout for running each gold or predicted query")
@@ -239,8 +284,7 @@ func runBirdEval(opts birdEvalOptions) error {
 		prompts := map[int]string{}
 		pendingByDB := map[string][]bench.Question{}
 		for _, q := range questions {
-			k := birdCaseResult{Mode: string(AskModeFullSchema), QuestionID: birdQID(q), Evidence: opts.Evidence, Model: rt.Models.SQL}.key()
-			if !doneKeys[k] {
+			if !doneKeys[opts.caseKey(AskModeFullSchema, birdQID(q), rt.Models.SQL)] {
 				pendingByDB[q.DBID] = append(pendingByDB[q.DBID], q)
 			}
 		}
@@ -289,7 +333,7 @@ func runBirdEval(opts birdEvalOptions) error {
 		pending := false
 		for _, q := range byDB[dbID] {
 			for _, m := range opts.Modes {
-				if !doneKeys[birdCaseResult{Mode: string(m), QuestionID: birdQID(q), Evidence: opts.Evidence, Model: rt.Models.SQL}.key()] {
+				if !doneKeys[opts.caseKey(m, birdQID(q), rt.Models.SQL)] {
 					pending = true
 				}
 			}
@@ -334,6 +378,7 @@ func runBirdEval(opts birdEvalOptions) error {
 					Mode:       string(mode),
 					Evidence:   opts.Evidence,
 					Model:      rt.Models.SQL,
+					Variant:    opts.variant(mode),
 					GoldSQL:    q.GoldSQL,
 				}
 				if doneKeys[res.key()] {
@@ -536,7 +581,7 @@ func countDone(qs []bench.Question, opts birdEvalOptions, model string, doneKeys
 	n := 0
 	for _, q := range qs {
 		for _, m := range opts.Modes {
-			if doneKeys[birdCaseResult{Mode: string(m), QuestionID: birdQID(q), Evidence: opts.Evidence, Model: model}.key()] {
+			if doneKeys[opts.caseKey(m, birdQID(q), model)] {
 				n++
 			}
 		}
@@ -602,7 +647,8 @@ func filterBirdResults(results []birdCaseResult, qs []bench.Question, opts birdE
 	}
 	latest := map[string]birdCaseResult{}
 	for _, r := range results {
-		if ids[r.QuestionID] && modes[r.Mode] && r.Evidence == opts.Evidence && r.Model == model {
+		if ids[r.QuestionID] && modes[r.Mode] && r.Evidence == opts.Evidence && r.Model == model &&
+			r.Variant == opts.variant(AskPipelineMode(r.Mode)) {
 			latest[r.key()] = r
 		}
 	}

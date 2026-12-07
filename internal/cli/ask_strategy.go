@@ -32,7 +32,7 @@ const (
 	AskModeAgent AskPipelineMode = "agent"
 
 	// DefaultAskMode is used when no mode is given.
-	DefaultAskMode = AskModeLegacyAgent
+	DefaultAskMode = AskModeAgent
 )
 
 // Generation is what a strategy produces before the shared repair and
