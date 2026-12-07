@@ -1,536 +1,323 @@
-# sqllm — Local Text-to-SQL CLI Agent
-
-sqllm is a Go CLI that translates natural-language questions into SQL by combining:
-
-- profile-scoped runtime configuration,
-- local schema metadata and embeddings,
-- semantic table retrieval,
-- an LLM tool-calling loop,
-- and a built-in evaluation harness with baseline mode comparison.
-
-Key differentiator: this is not a single-prompt text-to-SQL script that dumps an entire schema into one prompt. It is a retrieval-first system that incrementally builds context from a local metadata store before asking the model for SQL.
-
----
-
-## 1. Overview
-
-sqllm helps developers and analysts query PostgreSQL or SQLite without remembering table details.
-
-Each profile maps to one database and has its own metadata cache at:
-
-- ~/.sqllm/metadata/<db-url-hash>.db
-
-That keeps environments isolated (for example, dev vs prod) and avoids cross-database schema contamination.
-
----
-
-## 2. Problem Statement
-
-Text-to-SQL in real systems is hard for reasons beyond prompt writing:
-
-1. Natural language is ambiguous (user terms rarely match table names exactly).
-2. Real schemas are large and relationship-heavy (full-schema prompting is expensive and noisy).
-3. Join inference is difficult without explicit structural reasoning.
-4. LLM outputs can be syntactically valid but semantically wrong.
-5. Executing generated SQL safely requires guardrails.
-
-sqllm addresses part of this by building and maintaining local schema metadata + embeddings, then retrieving relevant context for the model rather than prompting with the full schema every time.
-
----
-
-## 3. Key Features
-
-### Profile-Based Runtime Configuration
-
-- Multiple profiles under ~/.sqllm/profiles/<name>.yaml
-- Active profile tracked in ~/.sqllm/config.yaml
-- Commands:
-  - sqllm init
-  - sqllm profile list
-  - sqllm profile use <name>
-  - sqllm profile current
-  - sqllm profile update <name>
-
-### Incremental Schema Scanning
-
-- Per-table schema hashing (columns + foreign keys)
-- Detects new/updated/unchanged/deleted tables
-- Updates only changed/new entries in metadata store
-
-### Per-Database Metadata Isolation
-
-- Metadata path derived from db-url hash via MetadataDBPath
-- Store location: ~/.sqllm/metadata/<hash>.db
-
-### LLM Provider Abstraction
-
-- Two provider kinds:
-  - `openai`: any OpenAI-compatible endpoint (`/chat/completions`, `/embeddings`): OpenRouter (`https://openrouter.ai/api/v1`), a local router, Ollama (`http://localhost:11434/v1`), llama.cpp, vLLM. Key read from an environment variable or `.env`; local servers need none
-  - `anthropic`: Claude through Anthropic's native API (official Go SDK), including Message Batches and prompt caching; no embeddings
-- Chat and embeddings are configured separately (`embedding:` section, always an OpenAI-compatible endpoint)
-- Conversation API (`Converse`) with tool calls and tool results for both kinds
-- Token usage and cost (batch and prompt-cache pricing) counted by an injectable `Meter`; request pacing by a `Pacer`
-- Intent generation is available through the same provider factory path used by ask/enrich
-- Provider selected through runtime profile + llm.NewClient factory
-
-### Semantic Retrieval + Tool-Calling Agent Loop
-
-- Tools exposed to the model:
-  - find_relevant_tables
-  - fetch_table_by_name
-  - search_by_label
-- Max 5 agent iterations
-- Context caps:
-  - up to 4 full-schema tables
-  - up to 8 total tables
-- Retrieval fallback chain:
-  - sqlite-vec cosine distance query when available
-  - in-memory cosine similarity fallback
-  - lower-threshold + keyword fallback paths
-
-### Intent Enrichment and Interactive Metadata Editing
-
-- sqllm enrich populates intent only for tables missing intent
-- list/search interactive flows support editing:
-  - table label
-  - per-column semantic hints
-  - table intent
-- Intent edits trigger embedding regeneration
-
-### Optional Safe Execution
-
-- sqllm ask --run executes generated SQL with safeguards:
-  - SELECT-only check
-  - forbidden keyword check
-  - EXPLAIN validation before execution
-  - self-correcting SQL repair loop when EXPLAIN fails (bounded attempts)
-  - tabular output, NULL handling, and 100-row cap
-
-### Evaluation Harness (Mode Comparison)
-
-- sqllm eval runs dataset-based text-to-SQL evaluation on a generated e-commerce benchmark DB
-- Evaluates three generation modes on the same cases:
-  - full_agent
-  - single_shot
-  - no_agent
-- Reports per-mode metrics:
-  - execution success rate
-  - execution accuracy (EX)
-  - retrieval precision/recall (when retrieval is enabled)
-  - average latency
-  - average iteration count
-- Eval setup now includes deterministic metadata enrichment:
-  - hardcoded high-quality table intents
-  - embedding generation for every eval table intent
-  - persistence into the same metadata store path used by normal retrieval flow
-
-### Reliability Improvements
-
-- LLM generation calls use retry with exponential backoff and jitter for transient failures
-- Transient detection handles rate limits (429), HTTP 5xx, timeouts, and connection resets
-- Non-transient errors fail fast
-
----
-
-## 4. Architecture & System Design
-
-### High-Level Architecture
-
-    CLI Commands -> Runtime Resolver -> (LLM Client + Schema Store) -> Target DB
-
-### Core Components
-
-| Component         | Responsibility                                 | Key Files                                                                      |
-| ----------------- | ---------------------------------------------- | ------------------------------------------------------------------------------ |
-| CLI Root          | Cobra command registration                     | internal/cli/root.go                                                           |
-| Init/Profile      | Profile lifecycle and switching                | internal/cli/init.go, internal/cli/profile.go                                  |
-| Config Storage    | Global active profile + profile files          | internal/config/config.go                                                      |
-| Metadata Path     | Hash-based metadata DB path                    | internal/config/metadata.go                                                    |
-| Runtime Resolver  | Profile -> validated runtime settings          | internal/runtime/runtime.go                                                    |
-| Scan Pipeline     | Schema extraction and incremental persistence  | internal/cli/scan.go, internal/db/extractor.go                                 |
-| Metadata Store    | SQLite persistence and retrieval APIs          | internal/db/sqlite_store.go                                                    |
-| LLM Factory       | Provider-agnostic client creation              | internal/llm/factory.go                                                        |
-| Ask Orchestration | Mode-aware pipeline, agent loop, tool dispatch | internal/cli/ask.go, internal/cli/ask_pipeline.go, internal/cli/ask_helpers.go |
-| Eval Pipeline     | Eval DB setup, dataset execution, mode metrics | internal/cli/eval.go, internal/cli/eval_runner.go, internal/cli/eval_db.go     |
-| Service Layer     | Table operations for list/search/edit          | internal/service/                                                              |
-
----
-
-## 5. Tech Stack
-
-- Language: Go
-- CLI: Cobra, Promptui
-- Databases: PostgreSQL (lib/pq), SQLite (mattn/go-sqlite3)
-- Local metadata: SQLite + optional sqlite-vec
-- LLM providers: any OpenAI-compatible endpoint, and Anthropic
-- Serialization/config: YAML (gopkg.in/yaml.v3)
-- Logging: slog + tint
-
----
-
-## 6. LLM and Agent Workflow (Implementation Detail)
-
-This section reflects current implementation behavior.
-
-### Prompt Structure
-
-For ask, each iteration sends:
-
-1. system prompt (tool usage and SQL output constraints),
-2. user query,
-3. retrieved schema context (full + partial table views),
-4. optional system note from previous retrieval failures.
-
-### Tool-Calling Loop
-
-Flow per iteration:
-
-1. Generate model response with tool definitions.
-2. If tool calls are present, execute them and enrich context.
-3. If no tool calls, treat content as final SQL.
-4. Stop when SQL is produced or max iterations (5) is reached.
-
-Current safeguards in loop:
-
-- Duplicate tool call detection within one ask execution.
-- Unsupported tool name -> command error.
-
-### Hallucination / Invalid SQL Handling
-
-Current state:
-
-- Ask pipeline always attempts bounded EXPLAIN-driven SQL repair before optional execution.
-- With --run, SQL also gets SELECT-only checks before final execution.
-- There is still no semantic SQL correctness validator.
-
-### Retry / Failure Handling
-
-Current state:
-
-- Generate calls use provider-aware retry with exponential backoff and jitter.
-- Retries are limited to transient classes of failures (429/5xx/network timeout/reset).
-- Retry behavior is currently focused on generation calls, not a full circuit-breaker strategy.
-- Failures return user-facing command errors.
-
-### Context Window Strategy
-
-Current strategy is heuristic and bounded:
-
-- 4 full-schema tables max
-- 8 total tables max
-- initial retrieval + iterative augmentation
-- optional fallback retrieval paths when relevance is low
-
-This controls prompt size but does not guarantee optimal context selection for every query.
-
----
-
-## 7. Safety and Execution Model
-
-ask --run adds execution safety gates:
-
-1. Query must start with SELECT (case-insensitive, trimmed).
-2. Query is blocked if it contains forbidden write/DDL keywords.
-3. EXPLAIN runs before actual query execution:
-   - SQLite: EXPLAIN QUERY PLAN <query>
-   - PostgreSQL: EXPLAIN <query>
-4. Execution output is tabular, includes NULL rendering, capped at 100 rows.
-
-Important: this is a practical guardrail layer, not a full SQL security analysis engine.
-
----
-
-## 8. Real-World Use Case
-
-Typical developer workflow:
-
-1. Create one profile per environment/database:
-   - app_dev, app_staging, analytics_prod.
-2. Run scan after schema changes.
-3. Run enrich to fill missing semantic intents.
-4. Use ask for day-to-day query drafting.
-5. Use ask --run for read-only exploration when safe execution is desired.
-6. Switch environment context with sqllm profile use <name>.
-
-Practical benefit:
-
-- Faster query authoring when schema is large or unfamiliar.
-- Lower chance of selecting the wrong tables than manual guessing.
-- Safer read-only execution path than copy-pasting generated SQL directly into prod sessions.
-
----
-
-## 9. Setup & Usage
+# sqllm
+
+sqllm is a Go command-line tool. You ask a database a question in plain language, and
+it answers with a read-only SQL query, which it can also run for you. The long-term aim
+is an AI that uses a structured database as its knowledge base. The current scope is
+reads only: sqllm never writes to your database.
+
+It works with PostgreSQL and SQLite, and with Claude through Anthropic's API or any
+OpenAI-compatible endpoint.
+
+## The problem
+
+To write a correct query, a model has to understand the database: which tables exist,
+how they join, and how values are written (`'M'` or `'male'`, `2024-01-05` or
+`05/01/2024`). Small databases fit in one prompt. Real ones often do not: the schema
+(not the data) grows to hundreds or thousands of tables, many of them near-copies
+such as archives, staging tables and backups.
+
+Putting the whole schema in the prompt then fills the model's context, costs a lot per
+question, and hides the right table among look-alikes. sqllm tries to give the model
+only the part of the schema it needs, plus the tools to find the rest, at a small and
+flat cost per question.
+
+## Results
+
+Model: Claude Haiku 5.5. The same 60 questions from BIRD Mini-Dev (SQLite) in every
+run, sampled with seed 42 and stratified by database, with BIRD's evidence hints.
+Score: BIRD's execution accuracy (the predicted query must return the same set of rows
+as the gold query).
+
+L0 is the original BIRD databases (3 to 13 tables each). L3 is the same databases
+padded to about 1,000 tables each (see [How the benchmark is built](#how-the-benchmark-is-built)).
+
+| Approach | L0 (3–13 tables) | L3 (~1,000 tables) | Cost per question at L3 |
+|---|---|---|---|
+| legacy agent | 41.7% | 31.7% | $0.0015 |
+| full_schema, no profiles | 51.7% | 53.3% | $0.0455 (177k tokens) |
+| full_schema + profiles | 63.3% | not run | |
+| routed + profiles | 68.3% | 61.7% | $0.0017 |
+| agent | 73.3% | 71.7% | $0.0026 |
+
+What the table shows:
+
+- At 1,000 tables, the agent scores 71.7%, close to its 73.3% on the small schemas.
+  Its context stays about the same size at every level.
+- Sending the whole schema keeps accuracy at L3 (53.3%), but each question then costs
+  about 177k input tokens and $0.0455. The agent costs $0.0026 at L3, about 17 times
+  less, and scores 18 points higher.
+- Column profiles (real values, ranges, NULL shares) are the largest single gain:
+  the same full schema goes from 51.7% to 63.3% at L0 when profiles are added.
+- The legacy agent loses 10 points from L0 to L3. Its retrieval finds the right
+  tables less often among 1,000.
+
+How sure these numbers are:
+
+- Each variant ran once on 60 questions. The standard error is about ±6 points, so
+  differences under about 10 points are not reliable on their own.
+- The `full_schema` rows went out as Message Batches (half price). The other rows used
+  the normal API.
+- The `routed` and `agent` rows used the `samples-unmasked` privacy mode, because BIRD is
+  public data. One `routed` run at L0 with the default masked `samples` mode scored
+  70.0%.
+- `full_schema` with profiles was not run at L3 (it would cost about $2.70 for 60
+  questions). The agent was not run at L1 or L2.
+- BIRD questions were written for the small original schemas. The padding makes them
+  harder to route but does not add new kinds of question.
+
+The dated run records, with the commit, command, settings and raw per-question results
+of each run, are in [`records/`](records/README.md):
+
+- [2026-12-06: scaling curve before the changes](records/2026-12-06-scale-before-haiku.md)
+- [2026-12-07: column profiles and routed context](records/2026-12-07-phase1-profiles-routed.md)
+- [2026-12-07: agent with tools](records/2026-12-07-phase2-agent.md)
+
+## How the benchmark is built
+
+`sqllm bench-build` makes the padded levels from the 11 BIRD Mini-Dev databases:
+
+- L1 = 50, L2 = 200 and L3 = 1,000 tables per database.
+- Most added tables are unrelated: whole databases from Spider 1.0 and from the other
+  BIRD databases, with their foreign keys kept. A database is never padded with itself.
+- The rest are near-duplicates of the database's own tables, holding subsets of its
+  rows: `<table>_archive_2019`, `stg_<table>` (one column renamed), `<table>_backup`,
+  `<table>_v2` (one column dropped, one renamed) and `<table>_snapshot`. No variant
+  holds the first row of its source table, so a query on a variant cannot return the
+  right answer by accident. There are at most five variants per table, so
+  near-duplicates are 30% of the added tables at L1 and about 3% at L3.
+- Each distractor table gets at most 500 rows.
+- Every gold query is run again on each padded database and must return the same
+  rows as on the original. All gold queries in the committed manifests pass this check.
+- The same seed (default 42) gives the same databases.
+
+The manifests in [`bench/manifests/`](bench/manifests/) record every table added to each
+database at each level, with its origin and transform. The datasets themselves are
+not in the repository (they are CC BY-SA 4.0 and large):
+
+- BIRD Mini-Dev: `sqllm bird-fetch` downloads the questions and the dev databases
+  (about 330 MB zipped, 1.4 GB unzipped) into `data/bird`.
+- Spider 1.0: download `spider_data.zip` from the Spider site
+  (yale-lily.github.io/spider) and unzip it, for example into `data/spider`.
+
+## How it works
+
+Every mode turns a question into one SQL query. After that, all modes share the same
+steps: the query is checked with `EXPLAIN`, and if that fails a bounded repair step
+asks the model to fix it. With `--run`, the query must be a single `SELECT` (or
+`WITH ... SELECT`) with no write or schema keywords, and it runs on a read-only
+connection.
+
+**`agent` (the default).** It starts from the `routed` context below and then holds a
+short conversation with the model. The model can call read-only tools:
+`search_tables` (top 10 tables by meaning and name), `describe_table` (one table in
+full, with its profile), `sample_values` (up to 20 distinct real values of a column,
+with counts) and `run_query` (one read-only query, first 20 rows, 15-second timeout).
+It gives its answer only through `submit_sql`, which runs the query and returns any
+error so the model can correct it. Each question has a budget: $0.02, 15 turns and 90
+seconds by default. At 80% of any budget the model is told to submit. When a budget
+runs out, the agent makes one last request for an answer. With Anthropic, the schema prefix is
+prompt-cached, so later turns cost about a tenth of the first.
+
+**`routed`.** If the whole schema fits an 8,000-token budget, it sends the whole
+schema. Otherwise it ranks the tables two ways, by embedding similarity to the question
+and by question words found in table names, column names and descriptions, and fuses
+the two rankings with reciprocal rank fusion (RRF). Each table's foreign-key neighbours
+are placed right after it. Tables are then added whole, in rank order, until the
+budget is used. It never sends part of a table. One model call, no tools.
+
+**`full_schema`.** Every table in one prompt. This is the baseline.
+
+**Column profiles.** `sqllm scan` reads a sample of at most 20,000 rows per table and
+stores, per column: the share of NULL and blank values, the distinct count, the
+minimum and maximum, and the most frequent values. `agent`, `routed` and
+`full_schema` show these profiles next to the schema (turn off with
+`--profiles=false`). They tell the model how values are actually written.
+
+**`legacy_agent`, `legacy_single_shot`, `legacy_no_agent`.** The original
+retrieval-first pipeline (up to 5 turns of tool calls over semantic table search, with
+at most 4 tables in full and 8 in total). They are kept for comparison. The old names `full_agent`,
+`single_shot` and `no_agent` are still accepted.
+
+## Privacy modes
+
+Profiles and the agent's tools put real values from your database into prompts. The
+privacy mode decides how much. Set it with `privacy:` in the profile or with
+`sqllm scan --privacy <mode>`. Changing the mode re-profiles every table.
+
+| Mode | What can reach the model |
+|---|---|
+| `samples` (default) | Counts, ranges and frequent values. Columns that look personal (email, phone, name, address, ID numbers) are masked. |
+| `shape` | Counts and numeric or date ranges only. No real text values. |
+| `schema` | No profiles. Table and column names and types only. |
+| `samples-unmasked` | Like `samples`, with nothing masked. Only for public or benchmark data. |
+
+The agent's tools follow the same mode. In `shape` and `schema` mode, `sample_values`
+and `run_query` return counts and shapes instead of real values. A profile stored under
+a looser mode is cut down to the current mode before it is shown.
+
+## Quick start
 
 ### Build
 
-No C compiler is needed: SQLite uses a pure-Go driver.
-
-    go build -o sqllm ./cmd/sqllm
-
-API keys go in a `.env` file next to where you run sqllm (see `.env.example`); it is git-ignored.
-
-### BIRD Mini-Dev benchmark
-
-    sqllm bird-fetch --dir data/bird        # ~330 MB download, CC BY-SA 4.0, not stored in git
-    sqllm bird-eval --questions data/bird/mini_dev_sqlite.jsonl \
-                    --db-root data/bird/dev_databases --sample 60
-
-`bird-eval` runs a fixed stratified sample against the real BIRD SQLite databases
-(opened read-only) and scores with BIRD's execution accuracy (the set of result rows
-must match). Provider failures are reported as `errored`, not as wrong answers.
-Results are appended per case, so an interrupted run resumes. With the `anthropic`
-provider, `full_schema` questions go out as one Message Batch (half price), and
-`--budget-usd` (default 5) stops a run before a spend ledger shared by all runs
-passes the budget. Run records are in [`records/`](records/README.md).
-
-### Initialize Profile
-
-    sqllm init
-
-Interactive prompts collect:
-
-- profile name
-- database URL
-- chat provider (openai/anthropic)
-- provider-specific input
-  - openai.base_url and openai.api_key_env for openai
-  - anthropic.api_key_env and anthropic.effort for anthropic
-- embedding.base_url and embedding.api_key_env (OpenAI-compatible, default `http://localhost:11434/v1`)
-- models.intent
-- models.sql
-- models.embedding
-
-Example profile (`~/.sqllm/profiles/<name>.yaml`):
-
-    provider: anthropic
-    anthropic: { api_key_env: ANTHROPIC_API_KEY, effort: "" }
-    embedding: { provider: openai, base_url: http://localhost:11434/v1, api_key_env: "" }
-    models: { intent: claude-haiku-5-5, sql: claude-haiku-5-5, embedding: qwen3-embedding:0.6b }
-
-The `ollama` and `openrouter` provider kinds were removed. Rewrite such a profile as
-`provider: openai` with `openai.base_url` set to `http://localhost:11434/v1` (Ollama) or
-`https://openrouter.ai/api/v1` (OpenRouter, key in the variable named by `openai.api_key_env`).
-
-### Core Commands
-
-    sqllm scan
-    sqllm enrich
-    sqllm ask "how many orders last month?"
-    sqllm ask --run "top 10 customers by spend"
-    sqllm list --missing
-    sqllm search users
-
-### Profile Commands
-
-    sqllm profile list
-    sqllm profile current
-    sqllm profile use mydb
-    sqllm profile update mydb
-
-### Editor
-
-- EDITOR env var is used for metadata editing.
-- If EDITOR is not set:
-  - Windows defaults to notepad
-  - non-Windows defaults to vim
-
----
-
-## 10. Limitations (Current State)
-
-1. Eval harness is available, but benchmark quality is still early and not yet representative of production workloads.
-2. No hallucination detector beyond execution-time guards in --run.
-3. SQL repair is EXPLAIN-driven and bounded; it can still fail on deeper semantic issues.
-4. Retry strategy is heuristic and local (no global rate-limit coordination/circuit breaker).
-5. Current EX metric is execution-result based and can under-represent semantic equivalence in some SQL variants.
-6. Join-path inference via schema graph is not integrated into ask flow.
-7. export/import commands are stubs.
-8. Evaluation currently runs on one synthetic e-commerce dataset; broader domain benchmarks are still needed.
-9. Query safety checks are keyword/shape based, not AST-level enforcement.
-10. Tool-call dedup uses simple in-process keys; no persistence across runs.
-
----
-
-## 11. Performance Notes (Evidence-Based)
-
-What is implemented:
-
-- Incremental scan avoids rewriting unchanged table metadata.
-- Context caps limit prompt growth.
-- Embeddings are persisted in the metadata store and reused.
-- Dataset-driven eval command with per-mode comparison metrics (execution, EX, retrieval P/R, latency, iterations).
-
-What is not yet available:
-
-- No cross-domain benchmark suite beyond the current e-commerce eval dataset.
-- No longitudinal trend tracking across commits/runs.
-
-Interpretation: baseline quantification now exists, but broader and deeper measurement coverage is still needed.
-
----
-
-## 12. Future Improvements
-
-1. Expand evaluation datasets across additional domains and harder query patterns.
-2. Extend retry policy to include intent/embedding paths and smarter provider-specific classification.
-3. Improve SQL repair with richer repair prompts and semantic verification beyond EXPLAIN.
-4. Integrate schema graph for join-path guidance in ask orchestration.
-5. Add retrieval observability (per-query retrieved tables and scores).
-6. Add token/cost accounting for cloud provider usage.
-7. Add optional query/result caching with invalidation strategy.
-8. Implement export/import commands.
-9. Add safer SQL validation layer (parser/AST or allowlist policy engine).
-10. Add profile-level secrets handling improvements beyond plain YAML.
-
----
-
-## 13. Design Decisions & Trade-offs
-
-1. Retrieval-first context building instead of full-schema prompting
-   Chosen: ask starts with semantic retrieval and only sends selected tables into the prompt.
-   Why: reduces prompt size and avoids flooding the model with irrelevant schema.
-   Trade-off: retrieval misses can hide needed tables, so downstream SQL quality depends on retrieval quality.
-
-2. Tool-calling agent loop instead of single-shot SQL generation
-   Chosen: bounded iterative loop (max 5 turns) with find_relevant_tables, fetch_table_by_name, and search_by_label.
-   Why: lets the model request additional context incrementally before final SQL generation.
-   Trade-off: higher latency and complexity versus one-shot prompting, with failure if SQL is not produced within iteration cap.
-
-3. sqlite-vec path with in-memory cosine fallback
-   Chosen: use sqlite-vec when available; fallback to Go-based cosine similarity when extension is unavailable.
-   Why: keeps semantic retrieval performant on supported setups while preserving portability.
-   Trade-off: fallback path is less efficient and can behave differently under large metadata volumes.
-
-4. Per-database metadata isolation by hashed DB URL
-   Chosen: metadata store path is derived as ~/.sqllm/metadata/<db-url-hash>.db.
-   Why: prevents schema/embedding leakage across environments and profiles.
-   Trade-off: creates multiple local metadata files and requires separate scan/enrich maintenance per database.
-
-5. Heuristic context limits (4 full tables, 8 total tables)
-   Chosen: hard caps on full and partial schema context in ask orchestration.
-   Why: controls token usage and keeps prompts within practical model limits.
-   Trade-off: relevant long-tail tables can be excluded in complex multi-join questions.
-
-6. Lightweight execution safety checks instead of full SQL parsing
-   Chosen: SELECT-only + forbidden-keyword checks + EXPLAIN pre-check in --run mode.
-   Why: provides practical safety with low implementation overhead.
-   Trade-off: checks are syntactic/heuristic, not AST-level or policy-complete enforcement.
-
----
-
-## 14. Project Structure
-
-    text2sql/
-    ├── cmd/sqllm/                # CLI entrypoint
-    ├── internal/
-    │   ├── cli/                  # Commands (ask, scan, enrich, list, search, profile, init)
-    │   ├── config/               # Active profile + profile storage
-    │   ├── runtime/              # Profile -> resolved runtime settings
-    │   ├── db/                   # Extractor + SQLite metadata store
-    │   ├── llm/                  # Provider interface + factory + clients
-    │   ├── service/              # Table service layer
-    │   └── graph/                # Schema graph utilities (not yet in ask flow)
-    ├── pkg/logger/               # Logger setup
-    └── README.md
-
----
-
-## Performance Benchmark (legacy synthetic set)
-
-> **Caveat:** this benchmark's questions name the exact tables, columns and values
-> (for example "In table users, ... where is_active = 0"), so it mostly measures SQL
-> transcription, not text-to-SQL. It is kept for history. Current results on BIRD
-> Mini-Dev, with natural questions, are in [`records/`](records/README.md).
-
-We evaluate the Text2SQL system across three modes:
-
-- **`full_agent`**: iterative agent with retrieval and execution feedback
-- **`single_shot`**: one-pass generation with retrieval
-- **`no_agent`**: baseline LLM without retrieval or iteration
-
-### Summary Metrics
-
-| Metric                        | full_agent | single_shot | no_agent |
-| ----------------------------- | ---------- | ----------- | -------- |
-| Total Queries                 | 40         | 40          | 40       |
-| Execution Success             | 29         | 10          | 30       |
-| Execution Success Rate        | 72.50%     | 25.00%      | 75.00%   |
-| EX Correct Count              | 26         | 10          | 25       |
-| EX Evaluated Count            | 40         | 40          | 40       |
-| EX Accuracy                   | 65.00%     | 25.00%      | 62.50%   |
-| Retrieval Evaluated Queries   | 40         | 40          | 0        |
-| Average Precision (Retrieval) | 0.409      | 0.118       | 0.000    |
-| Average Recall (Retrieval)    | 0.725      | 0.250       | 0.000    |
-| Average Latency (ms)          | 5765.77    | 1897.28     | 5739.18  |
-| Average Iteration Count       | 2.70       | 1.00        | 1.00     |
-
----
-
-### Key Results
-
-- `full_agent` improves EX accuracy by **+40.00 points** over `single_shot` (65.00% vs 25.00%).
-- `full_agent` improves retrieval quality over `single_shot`:
-  - precision: **0.409 vs 0.118** (~3.47x)
-  - recall: **0.725 vs 0.250** (~2.90x)
-- `no_agent` is close to `full_agent` on top-line execution/EX (75.00% and 62.50%), while `full_agent` remains slightly higher on EX (65.00%).
-
----
-
-### Observations
-
-#### 1. `full_agent` now delivers strong semantic correctness
-
-- EX at **65.00%** indicates the agent loop is no longer only improving syntax/executability; it is frequently producing semantically correct SQL.
-- The higher iteration count (**2.70**) is consistent with multi-step retrieval and refinement before finalizing SQL.
-
-#### 2. Retrieval materially helps versus one-pass retrieval mode
-
-- Compared with `single_shot`, `full_agent` has much higher retrieval precision/recall (0.409/0.725 vs 0.118/0.250).
-- Reasoning: iterative tool usage improves schema grounding and reduces under-context errors that commonly affect one-pass generation.
-
-#### 3. Why `no_agent` stays competitive
-
-- `no_agent` achieves **75.00% execution success** and **62.50% EX**, close to `full_agent`.
-- Reasoning: with clearer benchmark question wording, direct generation can often succeed without retrieval overhead.
-- This also suggests the current dataset includes many queries where schema lookup is helpful but not always essential.
-
-#### 4. Latency profile reflects control-loop overhead
-
-- `single_shot` is fastest (**1897.28 ms**) because it avoids iterative calls.
-- `full_agent` and `no_agent` are similar in average latency (~5.7s), with `full_agent` paying for extra iterations and tool orchestration.
-
----
-
-### Tradeoffs
-
-| Aspect     | full_agent                                  | single_shot                    | no_agent                             |
-| ---------- | ------------------------------------------- | ------------------------------ | ------------------------------------ |
-| Accuracy   | Best EX (65.00%)                            | Lowest EX (25.00%)             | Near-best EX (62.50%)                |
-| Latency    | Higher (5765.77 ms, iterative)              | Lowest (1897.28 ms)            | Similar to full_agent (5739.18 ms)   |
-| Robustness | Strong via retrieval + iterative correction | Weakest under schema ambiguity | Strong on this dataset, no retrieval |
-| Simplicity | Highest complexity                          | Simplest runtime path          | Simple generation path               |
-
----
-
-### Takeaways
-
-- `full_agent` is the most reliable choice for semantic correctness across this benchmark (highest EX).
-- Retrieval quality gains are substantial and explain much of the gap between `full_agent` and `single_shot`.
-- `no_agent` remains a viable baseline for clear/straightforward prompts, but lacks retrieval diagnostics and controllability.
-- There is still a practical latency tradeoff: iterative grounding improves quality but costs time.
-
----
-
-### Future Work
-
-- Improve retrieval precision further to reduce extra context (better ranking and stronger filtering).
-- Add query-plan-aware reranking to select among multiple valid SQL candidates.
-- Optimize iteration policy (early-stop conditions and smarter tool call budgeting).
-- Expand benchmarks with harder multi-join and long-tail schema cases to stress `no_agent` vs retrieval-first modes.
-
----
+The SQLite driver is pure Go, so no C compiler is needed. Go 1.26 or later.
+
+```sh
+CGO_ENABLED=0 go build -o sqllm ./cmd/sqllm
+```
+
+In PowerShell:
+
+```powershell
+$env:CGO_ENABLED = '0'; go build -o sqllm.exe ./cmd/sqllm
+```
+
+### Keys
+
+API keys are read from environment variables and never stored in a profile. sqllm also
+reads a `.env` file from the working directory and then from next to the binary;
+variables that are already set win. Copy `.env.example` to `.env` and fill in what you
+use. `.env` is git-ignored.
+
+### Profile
+
+Each profile points at one database. Create one interactively with `sqllm init`, or
+write `~/.sqllm/profiles/<name>.yaml` yourself and select it with
+`sqllm profile use <name>`. Chat and embeddings are configured separately.
+
+Claude through Anthropic's API, with embeddings from a local Ollama:
+
+```yaml
+name: shop
+database_url: postgres://reader@localhost:5432/shop?sslmode=disable
+provider: anthropic
+anthropic:
+  api_key_env: ANTHROPIC_API_KEY   # default when empty
+  effort: ""                       # "", low, medium, high, xhigh or max
+embedding:
+  provider: openai                 # any OpenAI-compatible /embeddings endpoint
+  base_url: http://localhost:11434/v1
+  api_key_env: ""                  # empty: send no key (local Ollama)
+models:
+  intent: claude-haiku-5-5
+  sql: claude-haiku-5-5
+  embedding: qwen3-embedding:0.6b
+privacy: samples
+```
+
+Any OpenAI-compatible chat endpoint (OpenRouter, a local router, Ollama, llama.cpp,
+vLLM) instead of Anthropic:
+
+```yaml
+provider: openai
+openai:
+  base_url: https://openrouter.ai/api/v1
+  api_key_env: OPENROUTER_API_KEY  # empty: use SQLLM_API_KEY if set, else no key
+```
+
+For SQLite, use a file path as `database_url`, for example `file:shop.db`. With Ollama,
+pull the embedding model first: `ollama pull qwen3-embedding:0.6b`.
+
+### Use
+
+```sh
+sqllm scan                    # read the schema and profile the columns
+sqllm enrich                  # one-line description per table, plus its embedding
+sqllm ask "Which customers placed more than five orders in March?"
+sqllm ask --run "Top 10 products by revenue this year"
+sqllm ask --mode routed "How many active accounts are there?"
+```
+
+`scan` is incremental: it only re-reads tables whose columns or foreign keys changed.
+`enrich` calls the intent model once per table that has no description yet. `routed` and
+`agent` use the embeddings to rank tables when the schema is larger than the context
+budget; tables without one are ranked by name and column matches only.
+
+`ask` prints the SQL. With `--run`, it also runs the query and prints up to 100 rows.
+
+Other commands: `sqllm profile list | current | use <name> | update <name>`,
+`sqllm list [--missing | --auto | --manual]` and `sqllm search <prefix>` to view and
+edit table descriptions (opens `$EDITOR`).
+
+## Reproducing the evaluation
+
+These runs call a paid model. `bird-eval` stops before the total spend recorded in its
+ledger (`spend-ledger.jsonl` next to `--out`, or `--ledger`) passes `--budget-usd`
+(default $5).
+
+1. Get the data (see [How the benchmark is built](#how-the-benchmark-is-built)):
+
+   ```sh
+   sqllm bird-fetch --dir data/bird
+   ```
+
+2. Build the padded levels into `data/bench/L1`, `L2` and `L3`:
+
+   ```sh
+   sqllm bench-build --bird-questions data/bird/mini_dev_sqlite.jsonl \
+     --bird-db-root data/bird/dev_databases --spider-dir data/spider/spider_data
+   ```
+
+   Flags: `--levels` (default `L1:50,L2:200,L3:1000`), `--seed` (42), `--max-rows`
+   (500), `--near-share` (0.3), `--out-dir` (`data/bench`), `--manifest-dir`
+   (`bench/manifests`), `--dbs` (only some databases).
+
+3. Run the evaluation with a profile whose `sql` model is the one you want to test.
+   On the original databases:
+
+   ```sh
+   sqllm bird-eval --questions data/bird/mini_dev_sqlite.jsonl \
+     --db-root data/bird/dev_databases \
+     --modes agent,routed --privacy samples-unmasked --out results-L0.jsonl
+   ```
+
+   On a padded level, point `--db-root` at the level and `--desc-root` at the
+   original databases, which hold BIRD's column descriptions:
+
+   ```sh
+   sqllm bird-eval --questions data/bird/mini_dev_sqlite.jsonl \
+     --db-root data/bench/L3 --desc-root data/bird/dev_databases \
+     --modes agent --privacy samples-unmasked --out results-L3.jsonl
+   ```
+
+Defaults match the records: `--sample 60`, `--seed 42`, `--evidence`, `--profiles`,
+`--context-budget 8000`. Agent budgets: `--agent-budget-usd 0.02`,
+`--agent-max-turns 15`, `--agent-timeout 90s`. With the Anthropic provider,
+`full_schema` questions go out as one Message Batch (`--batch`, on by default).
+
+Results are appended per question, so an interrupted run resumes where it stopped
+(`--redo` runs cases again). Provider failures are counted as `errored`, not as wrong
+answers. The first run on a level embeds every table with the embedding model and
+caches the result in `--work-dir`; at L3 that is about 11,000 tables.
+
+## Legacy synthetic benchmark
+
+`sqllm eval` runs the three `legacy_*` modes on a small generated e-commerce database.
+The question sets are `eval/dataset.json` (4 questions, the default) and
+`eval/full.json` (40 questions; `--dataset eval/full.json`). Its questions name the exact tables, columns and
+values, so it mostly measures SQL transcription, not text-to-SQL. It is kept for
+history only; use `bird-eval` for real measurements.
+
+## Project layout
+
+- `cmd/sqllm`: entry point; loads `.env`.
+- `internal/cli`: commands, the ask pipeline and its modes (`ask_routed.go`,
+  `ask_agent.go`, `ask_agent_tools.go`), `bird-eval` and `bench-build`.
+- `internal/llm`: Anthropic and OpenAI-compatible clients, tool calls, prompt caching,
+  Message Batches, retries, token and cost metering.
+- `internal/db`: schema extraction and the local SQLite metadata store (tables,
+  embeddings, column profiles, privacy modes).
+- `internal/profile`: column profiling and personal-data detection.
+- `internal/bench`: BIRD and Spider loaders, `bird-fetch`, the padded-level builder and
+  row-set scoring.
+- `internal/config`, `internal/runtime`: profiles, `.env` loading, and profile-to-runtime
+  resolution.
+- `internal/service`: table operations for `list` and `search`.
+- `internal/graph`: schema graph utilities (not used by the ask pipeline).
+- `bench/manifests`: what `bench-build` added to each database at each level.
+- `records`: dated evaluation records and raw results.
+
+`export` and `import` are stubs.
 
 ## License
 
-MIT — see LICENSE.
+MIT. See [LICENSE](LICENSE).
