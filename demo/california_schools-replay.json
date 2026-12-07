@@ -1,0 +1,767 @@
+{
+  "info": {
+    "database": "california_schools",
+    "tables": 999,
+    "model": "deepseek/deepseek-v4.1-flash-free",
+    "privacy": "samples-unmasked",
+    "examples": [
+      "How many charter schools are in Los Angeles County?",
+      "Which 8 counties have the most schools with an average SAT math score above 600?",
+      "How many schools opened each year from 2005 to 2014?",
+      "Which 10 counties have the most exclusively virtual schools?",
+      "What is the average SAT reading score of schools in Alameda County?",
+      "Which 5 schools have the highest average SAT math score, and in which county?"
+    ],
+    "budget": {
+      "spent_today_usd": 0,
+      "daily_cap_usd": 0
+    },
+    "providers": [
+      {
+        "name": "orcarouter",
+        "model": "deepseek/deepseek-v4.1-flash-free",
+        "label": "Orcarouter",
+        "free": true
+      },
+      {
+        "name": "openrouter",
+        "model": "nvidia/nemotron-3.5-super-vl:free",
+        "label": "OpenRouter",
+        "free": true
+      },
+      {
+        "name": "gemini-free",
+        "model": "gemini-3.5-flash-lite",
+        "label": "Gemini",
+        "free": true
+      },
+      {
+        "name": "xkiro",
+        "model": "qwen/qwen3.8-max:free",
+        "label": "xKiro",
+        "free": true
+      },
+      {
+        "name": "nim",
+        "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "label": "NVIDIA",
+        "free": true
+      },
+      {
+        "name": "openrouter",
+        "model": "google/gemma-4-31b-it:free",
+        "label": "OpenRouter",
+        "free": true
+      },
+      {
+        "name": "orcarouter",
+        "model": "z-ai/glm-5.3-flash-free",
+        "label": "Orcarouter",
+        "free": true
+      },
+      {
+        "name": "anyapi",
+        "model": "nvidia/nemotron-3.5-lightning:free",
+        "label": "AnyAPI",
+        "free": true
+      },
+      {
+        "name": "nim",
+        "model": "moonshotai/kimi-k3.1-pro",
+        "label": "NVIDIA",
+        "free": true
+      },
+      {
+        "name": "openrouter",
+        "model": "openrouter/free",
+        "label": "OpenRouter",
+        "free": true
+      },
+      {
+        "name": "xkiro",
+        "model": "qwen/qwen3.7-plus:free",
+        "label": "xKiro",
+        "free": true
+      },
+      {
+        "name": "gemini-free",
+        "model": "gemini-3.8-flash",
+        "label": "Gemini",
+        "free": true
+      }
+    ]
+  },
+  "answers": [
+    {
+      "question": "How many charter schools are in Los Angeles County?",
+      "provider": "openrouter",
+      "model": "nvidia/nemotron-3.5-super-vl:free",
+      "events": [
+        {
+          "type": "context",
+          "data": {
+            "mode": "routed",
+            "tables": [
+              "budget_school_finance",
+              "county",
+              "endowment",
+              "frpm",
+              "geographic",
+              "satscores",
+              "school_bus",
+              "school_school_bus",
+              "school_school_finance",
+              "schools"
+            ],
+            "tokens": 7977
+          },
+          "delay_ms": 957
+        },
+        {
+          "type": "tool",
+          "data": {
+            "turn": 1,
+            "name": "sample_values",
+            "input": "{\"column\":\"County\",\"contains\":\"Los Angeles\",\"table\":\"schools\"}",
+            "summary": "1 value",
+            "error": false,
+            "ms": 32
+          },
+          "delay_ms": 4546
+        },
+        {
+          "type": "tool",
+          "data": {
+            "turn": 2,
+            "name": "run_query",
+            "input": "SELECT COUNT(*) AS charter_schools_count FROM schools WHERE County = 'Los Angeles' AND Charter = 1;",
+            "summary": "1 row",
+            "error": false,
+            "ms": 11
+          },
+          "delay_ms": 2704
+        },
+        {
+          "type": "tool",
+          "data": {
+            "turn": 3,
+            "name": "submit_sql",
+            "input": "SELECT COUNT(*) AS charter_schools_count FROM schools WHERE County = 'Los Angeles' AND Charter = 1;",
+            "summary": "accepted",
+            "error": false,
+            "ms": 16
+          },
+          "delay_ms": 1343
+        },
+        {
+          "type": "sql",
+          "data": {
+            "sql": "SELECT COUNT(*) AS charter_schools_count\nFROM schools\nWHERE County = 'Los Angeles' AND Charter = 1;",
+            "repaired": false
+          },
+          "delay_ms": 0
+        },
+        {
+          "type": "result",
+          "data": {
+            "columns": [
+              "charter_schools_count"
+            ],
+            "rows": [
+              [
+                "474"
+              ]
+            ],
+            "truncated": false
+          },
+          "delay_ms": 9
+        },
+        {
+          "type": "done",
+          "data": {
+            "turns": 3,
+            "tool_calls": 3,
+            "cost_usd": 0,
+            "input_tokens": 29820,
+            "output_tokens": 806,
+            "latency_ms": 11177,
+            "provider": "openrouter",
+            "model": "nvidia/nemotron-3.5-super-vl:free"
+          },
+          "delay_ms": 0
+        }
+      ]
+    },
+    {
+      "question": "Which 8 counties have the most schools with an average SAT math score above 600?",
+      "provider": "openrouter",
+      "model": "nvidia/nemotron-3.5-super-vl:free",
+      "events": [
+        {
+          "type": "context",
+          "data": {
+            "mode": "routed",
+            "tables": [
+              "budget_school_finance",
+              "county",
+              "endowment",
+              "geographic",
+              "satscores",
+              "school_school_finance",
+              "schools",
+              "schools_v2"
+            ],
+            "tokens": 7991
+          },
+          "delay_ms": 297
+        },
+        {
+          "type": "tool",
+          "data": {
+            "turn": 1,
+            "name": "run_query",
+            "input": "SELECT cname AS county, COUNT(*) AS school_count FROM satscores WHERE rtype = 'S' AND AvgScrMath \u003e 600 GROUP BY cname ORDER BY school_count DESC LIMIT 8;",
+            "summary": "8 rows",
+            "error": false,
+            "ms": 25
+          },
+          "delay_ms": 5046
+        },
+        {
+          "type": "tool",
+          "data": {
+            "turn": 2,
+            "name": "submit_sql",
+            "input": "SELECT cname AS county, COUNT(*) AS school_count FROM satscores WHERE rtype = 'S' AND AvgScrMath \u003e 600 GROUP BY cname ORDER BY school_count DESC LIMIT 8;",
+            "summary": "accepted",
+            "error": false,
+            "ms": 1
+          },
+          "delay_ms": 2230
+        },
+        {
+          "type": "sql",
+          "data": {
+            "sql": "SELECT cname AS county, COUNT(*) AS school_count\nFROM satscores\nWHERE rtype = 'S' AND AvgScrMath \u003e 600\nGROUP BY cname\nORDER BY school_count DESC\nLIMIT 8;",
+            "repaired": false
+          },
+          "delay_ms": 0
+        },
+        {
+          "type": "result",
+          "data": {
+            "columns": [
+              "county",
+              "school_count"
+            ],
+            "rows": [
+              [
+                "Santa Clara",
+                "12"
+              ],
+              [
+                "Los Angeles",
+                "9"
+              ],
+              [
+                "Alameda",
+                "7"
+              ],
+              [
+                "Orange",
+                "6"
+              ],
+              [
+                "Contra Costa",
+                "5"
+              ],
+              [
+                "San Diego",
+                "3"
+              ],
+              [
+                "Yolo",
+                "1"
+              ],
+              [
+                "Santa Cruz",
+                "1"
+              ]
+            ],
+            "truncated": false
+          },
+          "delay_ms": 0
+        },
+        {
+          "type": "done",
+          "data": {
+            "turns": 2,
+            "tool_calls": 2,
+            "cost_usd": 0,
+            "input_tokens": 20678,
+            "output_tokens": 930,
+            "latency_ms": 7576,
+            "provider": "openrouter",
+            "model": "nvidia/nemotron-3.5-super-vl:free"
+          },
+          "delay_ms": 1
+        }
+      ]
+    },
+    {
+      "question": "How many schools opened each year from 2005 to 2014?",
+      "provider": "openrouter",
+      "model": "nvidia/nemotron-3.5-super-vl:free",
+      "events": [
+        {
+          "type": "context",
+          "data": {
+            "mode": "routed",
+            "tables": [
+              "budget_school_finance",
+              "driver_school_bus",
+              "endowment",
+              "frpm",
+              "school",
+              "school_bus",
+              "school_details",
+              "school_performance",
+              "school_school_bus",
+              "school_school_finance",
+              "schools"
+            ],
+            "tokens": 7973
+          },
+          "delay_ms": 300
+        },
+        {
+          "type": "tool",
+          "data": {
+            "turn": 1,
+            "name": "run_query",
+            "input": "SELECT strftime('%Y', OpenDate) AS OpenYear, COUNT(*) AS SchoolsOpened FROM schools WHERE OpenDate IS NOT NULL   AND strftime('%Y', OpenDate) BETWEEN '2005' AND '2014' GROUP BY OpenYear ORDER BY Open…",
+            "summary": "10 rows",
+            "error": false,
+            "ms": 44
+          },
+          "delay_ms": 3737
+        },
+        {
+          "type": "tool",
+          "data": {
+            "turn": 2,
+            "name": "submit_sql",
+            "input": "SELECT strftime('%Y', OpenDate) AS OpenYear, COUNT(*) AS SchoolsOpened FROM schools WHERE OpenDate IS NOT NULL   AND strftime('%Y', OpenDate) BETWEEN '2005' AND '2014' GROUP BY OpenYear ORDER BY Open…",
+            "summary": "accepted",
+            "error": false,
+            "ms": 20
+          },
+          "delay_ms": 2066
+        },
+        {
+          "type": "sql",
+          "data": {
+            "sql": "SELECT strftime('%Y', OpenDate) AS OpenYear, COUNT(*) AS SchoolsOpened\nFROM schools\nWHERE OpenDate IS NOT NULL\n  AND strftime('%Y', OpenDate) BETWEEN '2005' AND '2014'\nGROUP BY OpenYear\nORDER BY OpenYear;",
+            "repaired": false
+          },
+          "delay_ms": 0
+        },
+        {
+          "type": "result",
+          "data": {
+            "columns": [
+              "OpenYear",
+              "SchoolsOpened"
+            ],
+            "rows": [
+              [
+                "2005",
+                "275"
+              ],
+              [
+                "2006",
+                "217"
+              ],
+              [
+                "2007",
+                "308"
+              ],
+              [
+                "2008",
+                "214"
+              ],
+              [
+                "2009",
+                "192"
+              ],
+              [
+                "2010",
+                "246"
+              ],
+              [
+                "2011",
+                "168"
+              ],
+              [
+                "2012",
+                "166"
+              ],
+              [
+                "2013",
+                "164"
+              ],
+              [
+                "2014",
+                "159"
+              ]
+            ],
+            "truncated": false
+          },
+          "delay_ms": 20
+        },
+        {
+          "type": "done",
+          "data": {
+            "turns": 2,
+            "tool_calls": 2,
+            "cost_usd": 0,
+            "input_tokens": 20151,
+            "output_tokens": 729,
+            "latency_ms": 6125,
+            "provider": "openrouter",
+            "model": "nvidia/nemotron-3.5-super-vl:free"
+          },
+          "delay_ms": 1
+        }
+      ]
+    },
+    {
+      "question": "Which 10 counties have the most exclusively virtual schools?",
+      "provider": "openrouter",
+      "model": "nvidia/nemotron-3.5-super-vl:free",
+      "events": [
+        {
+          "type": "context",
+          "data": {
+            "mode": "routed",
+            "tables": [
+              "budget_school_finance",
+              "county",
+              "election",
+              "endowment",
+              "frpm",
+              "geographic",
+              "satscores",
+              "school_school_finance",
+              "schools",
+              "songs",
+              "vehicles_driving_school"
+            ],
+            "tokens": 7985
+          },
+          "delay_ms": 265
+        },
+        {
+          "type": "tool",
+          "data": {
+            "turn": 1,
+            "name": "sample_values",
+            "input": "{\"column\":\"Virtual\",\"table\":\"schools\"}",
+            "summary": "4 values",
+            "error": false,
+            "ms": 85
+          },
+          "delay_ms": 3705
+        },
+        {
+          "type": "tool",
+          "data": {
+            "turn": 2,
+            "name": "run_query",
+            "input": "SELECT County, COUNT(*) AS exclusively_virtual_schools FROM schools WHERE Virtual = 'F' GROUP BY County ORDER BY exclusively_virtual_schools DESC LIMIT 10;",
+            "summary": "10 rows",
+            "error": false,
+            "ms": 12
+          },
+          "delay_ms": 2776
+        },
+        {
+          "type": "tool",
+          "data": {
+            "turn": 3,
+            "name": "submit_sql",
+            "input": "SELECT County, COUNT(*) AS exclusively_virtual_schools FROM schools WHERE Virtual = 'F' GROUP BY County ORDER BY exclusively_virtual_schools DESC LIMIT 10;",
+            "summary": "accepted",
+            "error": false,
+            "ms": 11
+          },
+          "delay_ms": 2490
+        },
+        {
+          "type": "sql",
+          "data": {
+            "sql": "SELECT County, COUNT(*) AS exclusively_virtual_schools\nFROM schools\nWHERE Virtual = 'F'\nGROUP BY County\nORDER BY exclusively_virtual_schools DESC\nLIMIT 10;",
+            "repaired": false
+          },
+          "delay_ms": 0
+        },
+        {
+          "type": "result",
+          "data": {
+            "columns": [
+              "County",
+              "exclusively_virtual_schools"
+            ],
+            "rows": [
+              [
+                "Los Angeles",
+                "12"
+              ],
+              [
+                "San Joaquin",
+                "10"
+              ],
+              [
+                "San Diego",
+                "8"
+              ],
+              [
+                "San Bernardino",
+                "5"
+              ],
+              [
+                "Sacramento",
+                "5"
+              ],
+              [
+                "Sutter",
+                "3"
+              ],
+              [
+                "Sonoma",
+                "3"
+              ],
+              [
+                "Riverside",
+                "3"
+              ],
+              [
+                "Orange",
+                "3"
+              ],
+              [
+                "Kings",
+                "3"
+              ]
+            ],
+            "truncated": false
+          },
+          "delay_ms": 11
+        },
+        {
+          "type": "done",
+          "data": {
+            "turns": 3,
+            "tool_calls": 3,
+            "cost_usd": 0,
+            "input_tokens": 30051,
+            "output_tokens": 799,
+            "latency_ms": 9251,
+            "provider": "openrouter",
+            "model": "nvidia/nemotron-3.5-super-vl:free"
+          },
+          "delay_ms": 1
+        }
+      ]
+    },
+    {
+      "question": "What is the average SAT reading score of schools in Alameda County?",
+      "provider": "openrouter",
+      "model": "nvidia/nemotron-3.5-super-vl:free",
+      "events": [
+        {
+          "type": "context",
+          "data": {
+            "mode": "routed",
+            "tables": [
+              "budget_school_finance",
+              "county",
+              "endowment",
+              "geographic",
+              "satscores",
+              "school_school_finance",
+              "schools",
+              "schools_v2"
+            ],
+            "tokens": 7991
+          },
+          "delay_ms": 259
+        },
+        {
+          "type": "tool",
+          "data": {
+            "turn": 1,
+            "name": "sample_values",
+            "input": "{\"column\":\"cname\",\"contains\":\"Alameda\",\"table\":\"satscores\"}",
+            "summary": "1 value",
+            "error": false,
+            "ms": 16
+          },
+          "delay_ms": 3725
+        },
+        {
+          "type": "tool",
+          "data": {
+            "turn": 2,
+            "name": "submit_sql",
+            "input": "SELECT AVG(AvgScrRead) AS avg_sat_reading_score FROM satscores WHERE cname = 'Alameda';",
+            "summary": "accepted",
+            "error": false,
+            "ms": 1
+          },
+          "delay_ms": 1465
+        },
+        {
+          "type": "sql",
+          "data": {
+            "sql": "SELECT AVG(AvgScrRead) AS avg_sat_reading_score\nFROM satscores\nWHERE cname = 'Alameda';",
+            "repaired": false
+          },
+          "delay_ms": 0
+        },
+        {
+          "type": "result",
+          "data": {
+            "columns": [
+              "avg_sat_reading_score"
+            ],
+            "rows": [
+              [
+                "480.5753424657534"
+              ]
+            ],
+            "truncated": false
+          },
+          "delay_ms": 1
+        },
+        {
+          "type": "done",
+          "data": {
+            "turns": 2,
+            "tool_calls": 2,
+            "cost_usd": 0,
+            "input_tokens": 20614,
+            "output_tokens": 473,
+            "latency_ms": 5455,
+            "provider": "openrouter",
+            "model": "nvidia/nemotron-3.5-super-vl:free"
+          },
+          "delay_ms": 3
+        }
+      ]
+    },
+    {
+      "question": "Which 5 schools have the highest average SAT math score, and in which county?",
+      "provider": "openrouter",
+      "model": "nvidia/nemotron-3.5-super-vl:free",
+      "events": [
+        {
+          "type": "context",
+          "data": {
+            "mode": "routed",
+            "tables": [
+              "budget_school_finance",
+              "endowment",
+              "satscores",
+              "school_performance",
+              "school_school_finance",
+              "schools",
+              "schools_v2"
+            ],
+            "tokens": 7969
+          },
+          "delay_ms": 987
+        },
+        {
+          "type": "tool",
+          "data": {
+            "turn": 1,
+            "name": "run_query",
+            "input": "SELECT sname, cname, AvgScrMath FROM satscores WHERE rtype = 'S' AND AvgScrMath IS NOT NULL ORDER BY AvgScrMath DESC LIMIT 5;",
+            "summary": "5 rows",
+            "error": false,
+            "ms": 15
+          },
+          "delay_ms": 4813
+        },
+        {
+          "type": "tool",
+          "data": {
+            "turn": 2,
+            "name": "submit_sql",
+            "input": "SELECT sname, cname FROM satscores WHERE rtype = 'S' AND AvgScrMath IS NOT NULL ORDER BY AvgScrMath DESC LIMIT 5;",
+            "summary": "accepted",
+            "error": false,
+            "ms": 1
+          },
+          "delay_ms": 3172
+        },
+        {
+          "type": "sql",
+          "data": {
+            "sql": "SELECT sname, cname\nFROM satscores\nWHERE rtype = 'S' AND AvgScrMath IS NOT NULL\nORDER BY AvgScrMath DESC\nLIMIT 5;",
+            "repaired": false
+          },
+          "delay_ms": 0
+        },
+        {
+          "type": "result",
+          "data": {
+            "columns": [
+              "sname",
+              "cname"
+            ],
+            "rows": [
+              [
+                "Mission San Jose High",
+                "Alameda"
+              ],
+              [
+                "Lynbrook High",
+                "Santa Clara"
+              ],
+              [
+                "Monta Vista High",
+                "Santa Clara"
+              ],
+              [
+                "Whitney (Gretchen) High",
+                "Los Angeles"
+              ],
+              [
+                "Henry M. Gunn High",
+                "Santa Clara"
+              ]
+            ],
+            "truncated": false
+          },
+          "delay_ms": 1
+        },
+        {
+          "type": "done",
+          "data": {
+            "turns": 2,
+            "tool_calls": 2,
+            "cost_usd": 0,
+            "input_tokens": 20552,
+            "output_tokens": 875,
+            "latency_ms": 9260,
+            "provider": "openrouter",
+            "model": "nvidia/nemotron-3.5-super-vl:free"
+          },
+          "delay_ms": 1
+        }
+      ]
+    }
+  ]
+}
