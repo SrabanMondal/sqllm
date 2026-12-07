@@ -184,7 +184,7 @@ excluded from accuracy instead of being counted as wrong answers.`,
 	cmd.Flags().StringVar(&opts.LedgerPath, "ledger", "", "Spend ledger shared by all runs (default: spend-ledger.jsonl next to --out)")
 	cmd.Flags().BoolVar(&opts.Profiles, "profiles", true, "Show column profiles (values, ranges, NULL shares) in the schema context of routed and full_schema")
 	cmd.Flags().IntVar(&opts.ContextBudget, "context-budget", DefaultContextBudget, "Schema-context budget in estimated tokens for routed mode: the whole schema when it fits, else the most relevant tables")
-	cmd.Flags().StringVar(&opts.Privacy, "privacy", "samples", "Column profile privacy mode: samples, shape or schema")
+	cmd.Flags().StringVar(&opts.Privacy, "privacy", "samples", "Column profile privacy mode: samples, shape, schema or samples-unmasked (public data only)")
 	cmd.Flags().IntVar(&opts.Agent.MaxTurns, "agent-max-turns", DefaultAgentMaxTurns, "agent mode: most model turns per question")
 	cmd.Flags().Float64Var(&opts.Agent.MaxCostUSD, "agent-budget-usd", DefaultAgentMaxCostUSD, "agent mode: cost budget per question in USD (the model is told to submit at 80%)")
 	cmd.Flags().DurationVar(&opts.Agent.MaxWall, "agent-timeout", DefaultAgentMaxWall, "agent mode: wall-time budget per question")

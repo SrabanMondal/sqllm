@@ -133,7 +133,7 @@ re-profiles every table.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&privacyFlag, "privacy", "", "Column profile privacy mode: samples, shape or schema (default: the profile's privacy setting, else samples)")
+	cmd.Flags().StringVar(&privacyFlag, "privacy", "", "Column profile privacy mode: samples, shape, schema or samples-unmasked (public data only; default: the profile's privacy setting, else samples)")
 	return cmd
 }
 
