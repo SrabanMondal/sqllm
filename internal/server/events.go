@@ -28,6 +28,9 @@ const (
 	// StatusFallback: the live model cannot answer, so a recorded answer
 	// follows.
 	StatusFallback = "fallback"
+	// StatusSwitching: one model provider of a Chain failed before any SQL
+	// was sent, so the question starts again on the next one.
+	StatusSwitching = "switching"
 )
 
 // StatusData is a status event's payload; Message is safe to show.
@@ -81,6 +84,10 @@ type DoneData struct {
 	InputTokens  int64   `json:"input_tokens"`
 	OutputTokens int64   `json:"output_tokens"`
 	LatencyMs    int64   `json:"latency_ms"`
+	// Provider is the profile name of the model provider that answered (the
+	// last one tried when none did) and Model its model id.
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
 }
 
 // ErrorKind classifies an error event.

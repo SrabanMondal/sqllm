@@ -7,6 +7,7 @@
   const el = {
     info: $("info"),
     replayNote: $("replay-note"),
+    providersNote: $("providers-note"),
     examples: $("examples"),
     form: $("ask-form"),
     question: $("question"),
@@ -31,6 +32,7 @@
   const SVG = "http://www.w3.org/2000/svg";
   const fmtInt = new Intl.NumberFormat("en-US");
   let totalTables = 0;
+  let providerLabels = {}; // profile name -> short provider label
   let controller = null;
   let state = null; // the current run's result, for redraws
   let lastStepAt = 0; // when the latest real step arrived, for the wait timer
@@ -47,14 +49,39 @@
       const parts = [];
       if (info.database) parts.push("Database: " + info.database);
       if (totalTables) parts.push(fmtInt.format(totalTables) + " tables");
-      if (info.model) parts.push("Model: " + info.model);
+      const providers = info.providers || [];
+      providerLabels = {};
+      for (const p of providers) providerLabels[p.name] = p.label;
+      if (providers.length > 1) {
+        const free = providers.every((p) => p.free) ? "free " : "";
+        parts.push("Models: " + providers.length + " " + free + "providers, with fallback");
+        el.info.title = providers.map((p) => p.model + " via " + p.label).join("\n");
+      } else if (info.model) {
+        parts.push("Model: " + info.model);
+      }
       el.info.textContent = parts.join("  ·  ");
       el.replayNote.hidden = !info.replay;
+      showProvidersNote(info.replay ? [] : providers);
       renderExamples(info.examples || []);
     } catch (e) {
       el.info.textContent = "Could not load the database details.";
       renderExamples([]);
     }
+  }
+
+  // showProvidersNote tells visitors which outside companies see their
+  // questions.
+  function showProvidersNote(providers) {
+    const labels = [];
+    for (const p of providers) {
+      if (p.label && labels.indexOf(p.label) < 0) labels.push(p.label);
+    }
+    el.providersNote.hidden = !labels.length;
+    if (!labels.length) return;
+    const list = labels.length === 1 ? labels[0]
+      : labels.slice(0, -1).join(", ") + " and " + labels[labels.length - 1];
+    el.providersNote.textContent = "Your questions are sent to third-party model " +
+      (labels.length === 1 ? "provider " : "providers ") + list + " to be answered. Please do not type personal details.";
   }
 
   function renderExamples(list) {
@@ -327,6 +354,12 @@
       lastStepAt = performance.now();
       el.status.textContent = "Playing a recorded answer…";
     }
+    if (d.kind === "switching") {
+      // The steps so far belong to a provider that gave up: dim them.
+      for (const s of el.steps.querySelectorAll(".step:not(.is-status)")) s.classList.add("is-superseded");
+      lastStepAt = performance.now();
+      el.status.textContent = "Trying another model provider…";
+    }
     if (waiting) addPending(waiting);
   }
 
@@ -418,6 +451,11 @@
 
   function showStats(d) {
     const parts = [];
+    if (d.model) {
+      const label = providerLabels[d.provider] || d.provider;
+      const by = (state.recorded ? "Recorded answer by " : "Answered by ") + d.model;
+      parts.push(label ? by + " via " + label : by);
+    }
     parts.push(plural(d.turns || 0, "turn"));
     parts.push(plural(d.tool_calls || 0, "tool call"));
     parts.push(((d.latency_ms || 0) / 1000).toFixed(1) + " s");

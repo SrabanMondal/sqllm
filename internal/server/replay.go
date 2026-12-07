@@ -48,7 +48,11 @@ type ReplayFile struct {
 
 // ReplayAnswer is one recorded question and its events, in order.
 type ReplayAnswer struct {
-	Question string        `json:"question"`
+	Question string `json:"question"`
+	// Provider and Model name the profile and model that answered live (set
+	// by Recorder from the done event; empty in older files).
+	Provider string        `json:"provider,omitempty"`
+	Model    string        `json:"model,omitempty"`
 	Events   []ReplayEvent `json:"events"`
 }
 
@@ -125,7 +129,8 @@ func (r *Replay) Has(question string) bool {
 
 // Info describes the recorded database.
 func (r *Replay) Info() Info {
-	return Info{Database: r.info.Database, Tables: r.info.Tables, Model: r.info.Model, Privacy: r.info.Privacy, Replay: true}
+	return Info{Database: r.info.Database, Tables: r.info.Tables, Model: r.info.Model, Privacy: r.info.Privacy, Replay: true,
+		Providers: r.info.Providers}
 }
 
 // Ask plays a recorded answer back, or returns a bad_request error for a

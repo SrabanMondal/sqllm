@@ -18,8 +18,10 @@ import (
 // question, with its events and their real delays, to a replay file (see
 // ReplayFile). A question asked again replaces its earlier recording. Runs
 // that fail or are canceled are not recorded, nor runs answered from a
-// recording (a fallback status); status events are passed on, not recorded. The file is rewritten
-// atomically after each answer, with info taken fresh from Info.
+// recording (a fallback status); status events are passed on, not recorded.
+// When a Chain switches provider, the failed attempt's steps are dropped, and
+// the answer notes the provider and model from its done event. The file is
+// rewritten atomically after each answer, with info taken fresh from Info.
 type Recorder struct {
 	inner Asker
 	info  InfoProvider
@@ -59,16 +61,23 @@ func NewRecorder(inner Asker, info InfoProvider, path string, log *slog.Logger) 
 func (r *Recorder) Ask(ctx context.Context, question string, emit func(Event)) error {
 	var mu sync.Mutex
 	var events []ReplayEvent
+	var provider, model string
 	fallback := false
 	last := r.now()
 	tap := func(e Event) {
 		emit(e)
 		if e.Type == EventStatus {
 			// Retry notes are not part of the answer; a fallback means
-			// the answer is itself a recording.
-			if sd, ok := e.Data.(StatusData); ok && sd.Kind == StatusFallback {
+			// the answer is itself a recording; a switch to another
+			// provider drops the failed attempt's steps.
+			if sd, ok := e.Data.(StatusData); ok {
 				mu.Lock()
-				fallback = true
+				switch sd.Kind {
+				case StatusFallback:
+					fallback = true
+				case StatusSwitching:
+					events = nil
+				}
 				mu.Unlock()
 			}
 			return
@@ -78,6 +87,9 @@ func (r *Recorder) Ask(ctx context.Context, question string, emit func(Event)) e
 			return
 		}
 		mu.Lock()
+		if d, ok := e.Data.(DoneData); ok {
+			provider, model = d.Provider, d.Model
+		}
 		now := r.now()
 		events = append(events, ReplayEvent{Type: e.Type, Data: data, DelayMs: now.Sub(last).Milliseconds()})
 		last = now
@@ -88,7 +100,7 @@ func (r *Recorder) Ask(ctx context.Context, question string, emit func(Event)) e
 		return err
 	}
 	mu.Lock()
-	answer := ReplayAnswer{Question: strings.TrimSpace(question), Events: events}
+	answer := ReplayAnswer{Question: strings.TrimSpace(question), Provider: provider, Model: model, Events: events}
 	skip := fallback
 	mu.Unlock()
 	if skip {
@@ -121,7 +133,7 @@ func (r *Recorder) add(a ReplayAnswer) error {
 	}
 	r.file.Info = InfoResponse{
 		Database: in.Database, Tables: in.Tables, Model: in.Model, Privacy: in.Privacy,
-		Examples: examples,
+		Examples: examples, Providers: in.Providers,
 	}
 	data, err := json.MarshalIndent(r.file, "", "  ")
 	if err != nil {

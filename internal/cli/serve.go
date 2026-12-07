@@ -41,6 +41,9 @@ type serveOptions struct {
 	Record           string
 	FallbackReplay   string
 	QuestionTimeout  time.Duration
+	// Profiles is an ordered, comma-separated provider chain (--profiles).
+	Profiles         string
+	ProviderCooldown time.Duration
 }
 
 // DefaultQuestionTimeout is the hard deadline of one served question.
@@ -66,7 +69,17 @@ as recorded, when the live model is busy, the daily budget is used up or a
 limit is hit, before any SQL was sent.
 
 Each question has a hard deadline (--question-timeout). A provider that keeps
-failing (HTTP 429/5xx, timeouts) stops the question early with a "busy" error.`,
+failing (HTTP 429/5xx, timeouts) stops the question early with a "busy" error.
+
+--profiles a,b,c (instead of --profile) is an ordered chain of model
+providers. All must use the same database and the same embedding model and
+endpoint. A question goes to the first healthy provider; when it fails as
+busy, rate-limited, timed out or with a provider error before any SQL was
+sent, the whole question starts again on the next one. A busy or
+rate-limited provider is skipped for --provider-cooldown. The question
+deadline covers the whole chain: an attempt that another provider could
+follow gets half of the time left, the last one all of it. --fallback-replay
+stays the last resort.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runServe(cmd.Context(), opts)
@@ -87,7 +100,9 @@ failing (HTTP 429/5xx, timeouts) stops the question early with a "busy" error.`,
 	f.StringVar(&opts.Replay, "replay", "", "Serve the recorded answers of this replay file (no profile, database or model calls)")
 	f.StringVar(&opts.Record, "record", "", "Add each answered question and its events to this replay file")
 	f.StringVar(&opts.FallbackReplay, "fallback-replay", "", "Replay file whose recorded answers stand in when the live model is busy or a budget or limit refuses a question")
-	f.DurationVar(&opts.QuestionTimeout, "question-timeout", DefaultQuestionTimeout, "Hard deadline for one question (routing, agent, repair and execution)")
+	f.DurationVar(&opts.QuestionTimeout, "question-timeout", DefaultQuestionTimeout, "Hard deadline for one question (routing, agent, repair and execution), over all providers")
+	f.StringVar(&opts.Profiles, "profiles", "", "Ordered provider chain, comma-separated profile names (instead of --profile)")
+	f.DurationVar(&opts.ProviderCooldown, "provider-cooldown", server.DefaultProviderCooldown, "How long --profiles skips a provider after it was busy or rate-limited")
 	return cmd
 }
 
@@ -107,36 +122,37 @@ func runServe(ctx context.Context, opts serveOptions) error {
 	if opts.QuestionTimeout <= 0 {
 		return errors.New("--question-timeout must be greater than zero")
 	}
+	chainNames, err := parseProfileList(opts.Profiles)
+	if err != nil {
+		return err
+	}
+	if len(chainNames) > 0 && strings.TrimSpace(opts.Profile) != "" {
+		return errors.New("--profile and --profiles cannot be used together (put the profile first in --profiles)")
+	}
+	if opts.ProviderCooldown < 0 {
+		return errors.New("--provider-cooldown cannot be negative")
+	}
 	var fallback *server.Replay
 	if strings.TrimSpace(opts.FallbackReplay) != "" {
-		var err error
 		if fallback, err = server.LoadReplay(opts.FallbackReplay); err != nil {
 			return err
 		}
 	}
-	var profile *config.Profile
-	var err error
-	if strings.TrimSpace(opts.Profile) != "" {
-		profile, err = config.LoadProfile(opts.Profile)
-	} else {
-		profile, err = config.LoadActiveProfile()
-	}
+	links, err := loadServeLinks(opts.Profile, chainNames)
 	if err != nil {
 		return err
 	}
-	rt, err := runtimecfg.ResolveRuntime(profile)
-	if err != nil {
-		return fmt.Errorf("failed to resolve runtime from profile: %w", err)
-	}
 	if strings.TrimSpace(opts.Privacy) != "" {
-		if rt.Privacy, err = db.ParsePrivacy(opts.Privacy); err != nil {
-			return err
+		for _, l := range links {
+			if l.rt.Privacy, err = db.ParsePrivacy(opts.Privacy); err != nil {
+				return err
+			}
 		}
 	}
-	// An unpriced model counts as $0, so the daily cap would never hold.
-	if opts.DailyBudgetUSD > 0 && !llm.PriceKnown(rt.Models.SQL) {
-		return fmt.Errorf("model %q has no known price, so --daily-budget-usd cannot be enforced: add it to the profile's pricing block", rt.Models.SQL)
+	if err := checkServeLinks(links, opts.DailyBudgetUSD); err != nil {
+		return err
 	}
+	rt := links[0].rt
 
 	log := logger.New(false)
 	// The pipeline logs questions and SQL at Info; the server logs one line
@@ -173,19 +189,37 @@ func runServe(ctx context.Context, opts serveOptions) error {
 	}
 
 	budget := AgentBudget{MaxCostUSD: opts.AgentMaxCostUSD}.withDefaults()
-	var asker server.Asker = &pipelineAsker{
-		rt:      rt,
-		store:   store,
-		budget:  budget,
-		log:     pipeLog,
-		clients: liveClients(&http.Client{Timeout: 120 * time.Second}, pipeLog),
-		timeout: opts.QuestionTimeout,
+	httpClient := &http.Client{Timeout: 120 * time.Second}
+	askers := make([]*pipelineAsker, len(links))
+	for i, l := range links {
+		askers[i] = &pipelineAsker{
+			name:    l.name,
+			rt:      l.rt,
+			store:   store,
+			budget:  budget,
+			log:     pipeLog,
+			clients: liveClients(httpClient, pipeLog),
+			timeout: opts.QuestionTimeout,
+		}
+	}
+	var asker server.Asker = askers[0]
+	if len(chainNames) > 0 {
+		chainLinks := make([]server.ChainLink, len(links))
+		for i, l := range links {
+			chainLinks[i] = server.ChainLink{Name: l.name, Model: l.rt.Models.SQL, Label: providerLabel(l.rt), Asker: askers[i]}
+		}
+		if asker, err = server.NewChain(server.ChainConfig{
+			Links: chainLinks, Timeout: opts.QuestionTimeout, Cooldown: opts.ProviderCooldown,
+		}); err != nil {
+			return err
+		}
 	}
 	info := staticInfo{server.Info{
-		Database: databaseName(rt.DatabaseURL),
-		Tables:   len(tables),
-		Model:    rt.Models.SQL,
-		Privacy:  rt.Privacy,
+		Database:  databaseName(rt.DatabaseURL),
+		Tables:    len(tables),
+		Model:     rt.Models.SQL,
+		Privacy:   rt.Privacy,
+		Providers: providerInfos(links),
 	}}
 	if strings.TrimSpace(opts.Record) != "" {
 		if asker, err = server.NewRecorder(asker, info, opts.Record, log); err != nil {
@@ -221,7 +255,177 @@ func runServe(ctx context.Context, opts serveOptions) error {
 	spent, capUSD := ledger.Status()
 	return listenAndServe(ctx, opts.Addr, srv.Handler(), log, "database", info.info.Database, "tables", info.info.Tables,
 		"model", rt.Models.SQL, "privacy", rt.Privacy, "spent_today_usd", spent, "daily_cap_usd", capUSD, "record", opts.Record,
-		"fallback_replay", opts.FallbackReplay, "question_timeout", opts.QuestionTimeout)
+		"fallback_replay", opts.FallbackReplay, "question_timeout", opts.QuestionTimeout, "profiles", linkNames(links))
+}
+
+// serveLink is one resolved profile of the served provider chain.
+type serveLink struct {
+	name string
+	rt   *runtimecfg.Runtime
+}
+
+// parseProfileList splits --profiles: comma-separated, trimmed, no blanks,
+// no repeats.
+func parseProfileList(s string) ([]string, error) {
+	if strings.TrimSpace(s) == "" {
+		return nil, nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, n := range strings.Split(s, ",") {
+		n = strings.TrimSpace(n)
+		if n == "" {
+			continue
+		}
+		if seen[n] {
+			return nil, fmt.Errorf("--profiles names %q twice", n)
+		}
+		seen[n] = true
+		out = append(out, n)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("--profiles names no profile")
+	}
+	return out, nil
+}
+
+// loadServeLinks loads and resolves the chain's profiles; with no chain, the
+// --profile one or the active one.
+func loadServeLinks(profile string, chain []string) ([]serveLink, error) {
+	load := func(name string) (serveLink, error) {
+		var p *config.Profile
+		var err error
+		if name != "" {
+			p, err = config.LoadProfile(name)
+		} else {
+			p, err = config.LoadActiveProfile()
+		}
+		if err != nil {
+			return serveLink{}, err
+		}
+		rt, err := runtimecfg.ResolveRuntime(p)
+		if err != nil {
+			return serveLink{}, fmt.Errorf("failed to resolve runtime from profile: %w", err)
+		}
+		if strings.TrimSpace(p.Name) != "" {
+			name = strings.TrimSpace(p.Name)
+		}
+		return serveLink{name: name, rt: rt}, nil
+	}
+	if len(chain) == 0 {
+		l, err := load(strings.TrimSpace(profile))
+		if err != nil {
+			return nil, err
+		}
+		return []serveLink{l}, nil
+	}
+	links := make([]serveLink, 0, len(chain))
+	for _, n := range chain {
+		l, err := load(n)
+		if err != nil {
+			return nil, err
+		}
+		links = append(links, l)
+	}
+	return links, nil
+}
+
+// checkServeLinks refuses a chain whose profiles do not share one metadata
+// store (same database, same embedding model and endpoint), whose pricing
+// blocks disagree on a model, or with a model that has no price under a
+// daily cap. A pricing block with zero prices counts as a known price.
+func checkServeLinks(links []serveLink, dailyBudgetUSD float64) error {
+	first := links[0]
+	prices := map[string]llm.Price{}
+	priceFrom := map[string]string{}
+	for _, l := range links {
+		if l != first {
+			switch {
+			case strings.TrimSpace(l.rt.DatabaseURL) != strings.TrimSpace(first.rt.DatabaseURL):
+				return fmt.Errorf("profiles %q and %q use different databases; every profile in --profiles must have the same database_url", first.name, l.name)
+			case l.rt.Models.Embedding != first.rt.Models.Embedding:
+				return fmt.Errorf("profiles %q and %q use different embedding models (%q, %q); every profile in --profiles shares one metadata store, so the embedding model must match", first.name, l.name, first.rt.Models.Embedding, l.rt.Models.Embedding)
+			case strings.TrimRight(l.rt.EmbeddingBaseURL, "/") != strings.TrimRight(first.rt.EmbeddingBaseURL, "/"):
+				return fmt.Errorf("profiles %q and %q use different embedding endpoints; every profile in --profiles shares one metadata store, so embedding.base_url must match", first.name, l.name)
+			}
+		}
+		for model, p := range l.rt.Pricing {
+			if old, ok := prices[model]; ok && old != p {
+				return fmt.Errorf("profiles %q and %q price model %q differently; prices are kept per model id, so make them agree", priceFrom[model], l.name, model)
+			}
+			prices[model], priceFrom[model] = p, l.name
+		}
+		// An unpriced model counts as $0, so the daily cap would never hold.
+		if dailyBudgetUSD > 0 && !llm.PriceKnown(l.rt.Models.SQL) {
+			return fmt.Errorf("profile %q: model %q has no known price, so --daily-budget-usd cannot be enforced: add it to the profile's pricing block (zero prices for a free model)", l.name, l.rt.Models.SQL)
+		}
+	}
+	return nil
+}
+
+func linkNames(links []serveLink) string {
+	names := make([]string, len(links))
+	for i, l := range links {
+		names[i] = l.name
+	}
+	return strings.Join(names, ",")
+}
+
+// providerInfos describes the links for /api/info.
+func providerInfos(links []serveLink) []server.ProviderInfo {
+	out := make([]server.ProviderInfo, len(links))
+	for i, l := range links {
+		in, outP, ok := llm.PriceFor(l.rt.Models.SQL)
+		out[i] = server.ProviderInfo{
+			Name: l.name, Model: l.rt.Models.SQL, Label: providerLabel(l.rt),
+			Free: ok && in == 0 && outP == 0,
+		}
+	}
+	return out
+}
+
+// knownProviders maps a piece of an endpoint's host to a short label.
+var knownProviders = []struct{ part, label string }{
+	{"groq", "Groq"},
+	{"nvidia", "NVIDIA"},
+	{"openrouter", "OpenRouter"},
+	{"generativelanguage.googleapis", "Gemini"},
+	{"gemini", "Gemini"},
+	{"anyapi", "AnyAPI"},
+	{"xkiro", "xKiro"},
+	{"anthropic", "Anthropic"},
+	{"openai.com", "OpenAI"},
+}
+
+// providerLabel is a short provider name for people, taken from the chat
+// endpoint's host: "Groq" for api.groq.com, "Local" for localhost, else the
+// host's main name.
+func providerLabel(rt *runtimecfg.Runtime) string {
+	if rt.Provider == "anthropic" {
+		return "Anthropic"
+	}
+	u, err := url.Parse(strings.TrimSpace(rt.OpenAIBaseURL))
+	if err != nil || u.Hostname() == "" {
+		return "the model provider"
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, k := range knownProviders {
+		if strings.Contains(host, k.part) {
+			return k.label
+		}
+	}
+	if host == "localhost" || host == "::1" || strings.HasPrefix(host, "127.") {
+		return "Local"
+	}
+	parts := strings.Split(host, ".")
+	name := parts[0]
+	if len(parts) >= 2 {
+		name = parts[len(parts)-2]
+	}
+	if name == "" {
+		return host
+	}
+	return strings.ToUpper(name[:1]) + name[1:]
 }
 
 // runServeReplay serves a replay file: no profile, database, model or spend
@@ -362,6 +566,8 @@ func liveClients(httpClient *http.Client, log *slog.Logger) func(*runtimecfg.Run
 // execution on the read-only connection) to server.Asker. Each question gets
 // its own llm.Meter, so the costs of concurrent questions never mix.
 type pipelineAsker struct {
+	// name is the profile name, sent as done.provider.
+	name    string
 	rt      *runtimecfg.Runtime
 	store   db.Store
 	budget  AgentBudget
@@ -394,7 +600,7 @@ func (a *pipelineAsker) Ask(ctx context.Context, question string, emit func(serv
 		cost, usage := runCost(AskPipelineInput{Runtime: &rt}, rt.Models.SQL, Generation{})
 		emit(server.Event{Type: server.EventDone, Data: server.DoneData{
 			CostUSD: cost, InputTokens: usage.TotalInput(), OutputTokens: usage.OutputTokens,
-			LatencyMs: time.Since(start).Milliseconds(),
+			LatencyMs: time.Since(start).Milliseconds(), Provider: a.name, Model: rt.Models.SQL,
 		}})
 		doneSent = true
 	}
@@ -423,16 +629,20 @@ func (a *pipelineAsker) Ask(ctx context.Context, question string, emit func(serv
 			if !ok {
 				return
 			}
-			if se.Type == server.EventDone {
+			if d, ok := se.Data.(server.DoneData); ok {
+				d.Provider, d.Model = a.name, rt.Models.SQL
+				se.Data = d
 				doneSent = true
 			}
 			emit(se)
 		},
 	})
 	sendDone()
-	if ctx.Err() != nil {
+	if errors.Is(ctx.Err(), context.Canceled) {
 		return ctx.Err() // the client is gone
 	}
+	// A deadline of ctx (a provider chain's share of the time) is handled
+	// below like the question's own deadline: qctx carries it too.
 	if err == nil && res.ExecutionErr == nil {
 		return nil
 	}
