@@ -457,6 +457,11 @@ func (c *OpenAICompatClient) GenerateIntent(model string, prompt string) (string
 
 // Embed executes an embedding request against /embeddings.
 func (c *OpenAICompatClient) Embed(model string, input string) ([]float32, error) {
+	return c.EmbedContext(context.Background(), model, input)
+}
+
+// EmbedContext is Embed under ctx.
+func (c *OpenAICompatClient) EmbedContext(ctx context.Context, model string, input string) ([]float32, error) {
 	resolvedModel, err := c.resolveModel(model)
 	if err != nil {
 		return nil, err
@@ -465,7 +470,7 @@ func (c *OpenAICompatClient) Embed(model string, input string) ([]float32, error
 	log := resolveLogger(c.Log)
 	log.Info("sending embedding request", "base_url", c.baseURL(), "model", resolvedModel)
 
-	bodyText, err := c.post(context.Background(), "/embeddings", openAIEmbeddingRequest{Model: resolvedModel, Input: input}, log)
+	bodyText, err := c.post(ctx, "/embeddings", openAIEmbeddingRequest{Model: resolvedModel, Input: input}, log)
 	if err != nil {
 		return nil, err
 	}

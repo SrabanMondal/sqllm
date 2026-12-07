@@ -187,7 +187,7 @@ func RunAskPipeline(input AskPipelineInput) (*AskPipelineResult, error) {
 		return nil, err
 	}
 
-	finalSQL, err := repairSQLIfNeeded(repairClient, targetDB, dbType, input.Query, cleanSQL(gen.SQL), log)
+	finalSQL, err := repairSQLIfNeeded(llm.WithContext(ctx, repairClient), targetDB, dbType, input.Query, cleanSQL(gen.SQL), log)
 	if err != nil {
 		return nil, err
 	}

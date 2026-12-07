@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"math/rand"
 	"net"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -21,6 +23,85 @@ const (
 // retryDelay is the backoff before retry attempt+1; tests shorten it.
 var retryDelay = computeRetryDelay
 
+// SetRetryDelayForTesting replaces the backoff (attempt is 0-based) and
+// returns a function that restores the real one. Tests only.
+func SetRetryDelayForTesting(f func(attempt int) time.Duration) (restore func()) {
+	old := retryDelay
+	retryDelay = f
+	return func() { retryDelay = old }
+}
+
+// RetryInfo describes one retry that is about to happen after a transient
+// provider error.
+type RetryInfo struct {
+	// Attempt is the number of the retry about to start (1-based) and
+	// MaxAttempts the number of retries allowed after the first try.
+	Attempt     int
+	MaxAttempts int
+	// Delay is the wait before the retry.
+	Delay time.Duration
+	// Status is the provider's HTTP status, or 0 when not known (network
+	// error, timeout).
+	Status int
+	// Reason is a short, safe description: "HTTP 503", "timeout", ...
+	Reason string
+}
+
+type retryObserverKey struct{}
+
+// WithRetryObserver returns a context whose model calls report each retry to
+// fn (called before the backoff wait, on the caller's goroutine). It reaches
+// every retrying call made with the context: Converse, and the single-turn
+// and embedding calls of a client bound with WithContext.
+func WithRetryObserver(ctx context.Context, fn func(RetryInfo)) context.Context {
+	return context.WithValue(ctx, retryObserverKey{}, fn)
+}
+
+func retryObserver(ctx context.Context) func(RetryInfo) {
+	fn, _ := ctx.Value(retryObserverKey{}).(func(RetryInfo))
+	return fn
+}
+
+// BusyError is a model call that kept failing with transient provider errors
+// (HTTP 429 or 5xx, timeouts, dropped connections): its retries were used
+// up, or its context ended while it was still retrying. Callers should stop
+// rather than make more calls to the same provider.
+type BusyError struct {
+	// Attempts is the number of calls made.
+	Attempts int
+	// Status is the last HTTP status, or 0 when not known.
+	Status int
+	// Reason is a short description of the last failure.
+	Reason string
+	// Err is the last provider error.
+	Err error
+	// Interrupted is the context's error when the context ended during the
+	// retries; nil when the retries were used up.
+	Interrupted error
+}
+
+func (e *BusyError) Error() string {
+	if e.Interrupted != nil {
+		return fmt.Sprintf("LLM request canceled while retrying: %v (last error: %v)", e.Interrupted, e.Err)
+	}
+	return fmt.Sprintf("LLM request failed after %d retries: %v", e.Attempts-1, e.Err)
+}
+
+// Unwrap exposes both the provider error and the context error, so
+// errors.Is(err, context.DeadlineExceeded) still works.
+func (e *BusyError) Unwrap() []error {
+	if e.Interrupted != nil {
+		return []error{e.Err, e.Interrupted}
+	}
+	return []error{e.Err}
+}
+
+// IsBusy reports whether err is or wraps a *BusyError.
+func IsBusy(err error) bool {
+	var b *BusyError
+	return errors.As(err, &b)
+}
+
 func generateWithRetry(
 	provider string,
 	log *slog.Logger,
@@ -31,6 +112,8 @@ func generateWithRetry(
 
 // withRetry runs run until it succeeds, fails with a non-transient error, or
 // maxLLMGenerateRetries retries are used. A done ctx ends the wait early.
+// Used-up retries, and a ctx that ends after a transient failure, give a
+// *BusyError. The retry observer in ctx, if any, hears of each retry.
 func withRetry[T any](
 	ctx context.Context,
 	provider string,
@@ -40,17 +123,29 @@ func withRetry[T any](
 	var zero T
 	var lastErr error
 	logger := resolveLogger(log)
+	observe := retryObserver(ctx)
+	busy := func(attempts int, interrupted error) error {
+		return &BusyError{Attempts: attempts, Status: httpStatusOf(lastErr), Reason: retryReason(lastErr), Err: lastErr, Interrupted: interrupted}
+	}
 
 	for attempt := 0; attempt <= maxLLMGenerateRetries; attempt++ {
 		resp, err := run()
 		if err == nil {
 			return resp, nil
 		}
-		lastErr = err
 
-		if !isTransientLLMError(err) || ctx.Err() != nil {
+		if ctx.Err() != nil {
+			// A call cut off by the context after earlier transient
+			// failures is still a busy provider.
+			if attempt > 0 {
+				return zero, busy(attempt+1, ctx.Err())
+			}
 			return zero, err
 		}
+		if !isTransientLLMError(err) {
+			return zero, err
+		}
+		lastErr = err
 
 		if attempt == maxLLMGenerateRetries {
 			break
@@ -65,16 +160,59 @@ func withRetry[T any](
 			"delay_ms", delay.Milliseconds(),
 			"error", err,
 		)
+		if observe != nil {
+			observe(RetryInfo{
+				Attempt: attempt + 1, MaxAttempts: maxLLMGenerateRetries, Delay: delay,
+				Status: httpStatusOf(err), Reason: retryReason(err),
+			})
+		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return zero, fmt.Errorf("LLM request canceled while retrying: %w (last error: %v)", ctx.Err(), lastErr)
+			return zero, busy(attempt+1, ctx.Err())
 		case <-timer.C:
 		}
 	}
 
-	return zero, fmt.Errorf("LLM request failed after %d retries: %w", maxLLMGenerateRetries, lastErr)
+	return zero, busy(maxLLMGenerateRetries+1, nil)
+}
+
+var httpStatusRe = regexp.MustCompile(`(?i)\bhttp (\d{3})\b`)
+
+// httpStatusOf finds the HTTP status in a provider error ("HTTP 503: ..."),
+// or returns 0.
+func httpStatusOf(err error) int {
+	if err == nil {
+		return 0
+	}
+	if m := httpStatusRe.FindStringSubmatch(err.Error()); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		return n
+	}
+	return 0
+}
+
+// retryReason is a short, safe description of a transient error.
+func retryReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	if s := httpStatusOf(err); s != 0 {
+		return "HTTP " + strconv.Itoa(s)
+	}
+	var netErr net.Error
+	msg := strings.ToLower(err.Error())
+	if (errors.As(err, &netErr) && netErr.Timeout()) || strings.Contains(msg, "timeout") || strings.Contains(msg, "deadline exceeded") {
+		return "timeout"
+	}
+	if strings.Contains(msg, "rate limit") || strings.Contains(msg, "too many requests") {
+		return "rate limited"
+	}
+	if strings.Contains(msg, "overloaded") {
+		return "overloaded"
+	}
+	return "network error"
 }
 
 func computeRetryDelay(attempt int) time.Duration {
