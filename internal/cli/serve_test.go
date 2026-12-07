@@ -304,6 +304,18 @@ func TestLoadServeExamples(t *testing.T) {
 	}
 }
 
+func TestServeReplayFlags(t *testing.T) {
+	ctx := context.Background()
+	if err := runServe(ctx, serveOptions{Replay: "a.json", Record: "b.json"}); err == nil || !strings.Contains(err.Error(), "together") {
+		t.Fatalf("replay with record: %v", err)
+	}
+	// A missing replay file fails before any profile is read or port opened.
+	missing := filepath.Join(t.TempDir(), "missing.json")
+	if err := runServe(ctx, serveOptions{Replay: missing, Addr: "127.0.0.1:0"}); err == nil || !strings.Contains(err.Error(), "replay file") {
+		t.Fatalf("missing replay file: %v", err)
+	}
+}
+
 func TestClassifyAskError(t *testing.T) {
 	cases := map[string]server.ErrorKind{
 		"query validation failed after 3 repair attempts: no such column": server.KindQuery,

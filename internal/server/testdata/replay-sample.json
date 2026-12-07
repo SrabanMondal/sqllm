@@ -1,0 +1,55 @@
+{
+  "note": "SAMPLE DATA, hand-made for tests and local development. Not a recording of a real run: the steps, SQL, numbers and costs are invented to look like a BIRD-style database padded to about 1,000 tables.",
+  "info": {
+    "database": "california_schools",
+    "tables": 1013,
+    "model": "gemini-2.5-flash",
+    "privacy": "samples-unmasked",
+    "examples": [],
+    "budget": {"spent_today_usd": 0, "daily_cap_usd": 0}
+  },
+  "answers": [
+    {
+      "question": "How many charter schools are in Los Angeles County?",
+      "events": [
+        {"type": "context", "delay_ms": 350, "data": {"mode": "routed", "tokens": 3420, "tables": ["schools", "frpm", "satscores", "charter_school_grants", "county_population_2019", "school_district_budgets", "la_county_parcels", "charter_authorizers", "school_bus_routes", "teacher_salaries_ca", "district_boundaries", "student_enrollment_history"]}},
+        {"type": "tool", "delay_ms": 1450, "data": {"turn": 1, "name": "search_tables", "input": "{\"query\":\"charter schools by county\"}", "summary": "10 tables", "error": false, "ms": 182}},
+        {"type": "tool", "delay_ms": 1200, "data": {"turn": 2, "name": "describe_table", "input": "{\"table\":\"schools\"}", "summary": "schools: 49 columns", "error": false, "ms": 4}},
+        {"type": "tool", "delay_ms": 1350, "data": {"turn": 3, "name": "sample_values", "input": "{\"column\":\"CountyName\",\"contains\":\"Los\",\"table\":\"schools\"}", "summary": "table schools has no column \"CountyName\"; its columns are: CDSCode, NCESDist, NCESSchool, StatusType, County, District, School, Street, StreetAbr, City, Zip", "error": true, "ms": 1}},
+        {"type": "tool", "delay_ms": 1100, "data": {"turn": 4, "name": "sample_values", "input": "{\"column\":\"County\",\"contains\":\"Los\",\"table\":\"schools\"}", "summary": "1 value", "error": false, "ms": 11}},
+        {"type": "tool", "delay_ms": 1600, "data": {"turn": 5, "name": "run_query", "input": "SELECT COUNT(*) FROM schools WHERE County = 'Los Angeles' AND Charter = 1", "summary": "1 row", "error": false, "ms": 9}},
+        {"type": "tool", "delay_ms": 900, "data": {"turn": 6, "name": "submit_sql", "input": "SELECT COUNT(*) AS charter_schools FROM schools WHERE County = 'Los Angeles' AND Charter = 1", "summary": "accepted", "error": false, "ms": 0}},
+        {"type": "sql", "delay_ms": 10, "data": {"sql": "SELECT COUNT(*) AS charter_schools\nFROM schools\nWHERE County = 'Los Angeles'\n  AND Charter = 1", "repaired": false}},
+        {"type": "result", "delay_ms": 12, "data": {"columns": ["charter_schools"], "rows": [["336"]], "truncated": false}},
+        {"type": "done", "delay_ms": 2, "data": {"turns": 6, "tool_calls": 6, "cost_usd": 0.0019, "input_tokens": 18240, "output_tokens": 410, "latency_ms": 7980}}
+      ]
+    },
+    {
+      "question": "Which 8 counties have the most schools with an average SAT math score above 600?",
+      "events": [
+        {"type": "context", "delay_ms": 380, "data": {"mode": "routed", "tokens": 3610, "tables": ["satscores", "schools", "frpm", "sat_registration_fees", "county_population_2019", "act_scores_by_state", "school_district_budgets", "math_course_catalog", "district_boundaries", "college_admissions_ca", "teacher_salaries_ca", "student_enrollment_history"]}},
+        {"type": "tool", "delay_ms": 1500, "data": {"turn": 1, "name": "search_tables", "input": "{\"query\":\"SAT math score school county\"}", "summary": "10 tables", "error": false, "ms": 196}},
+        {"type": "tool", "delay_ms": 1150, "data": {"turn": 2, "name": "describe_table", "input": "{\"table\":\"satscores\"}", "summary": "satscores: 11 columns", "error": false, "ms": 3}},
+        {"type": "tool", "delay_ms": 950, "data": {"turn": 3, "name": "describe_table", "input": "{\"table\":\"schools\"}", "summary": "schools: 49 columns", "error": false, "ms": 4}},
+        {"type": "tool", "delay_ms": 1900, "data": {"turn": 4, "name": "run_query", "input": "SELECT s.County, COUNT(*) AS schools FROM satscores AS t JOIN schools AS s ON s.CDSCode = t.cds WHERE t.AvgScrMath > 600 GROUP BY s.County ORDER BY schools DESC LIMIT 8", "summary": "8 rows", "error": false, "ms": 21}},
+        {"type": "tool", "delay_ms": 1000, "data": {"turn": 5, "name": "submit_sql", "input": "SELECT s.County, COUNT(*) AS schools FROM satscores AS t JOIN schools AS s ON s.CDSCode = t.cds WHERE t.AvgScrMath > 600 GROUP BY s.County ORDER BY schools DESC LIMIT 8", "summary": "accepted", "error": false, "ms": 0}},
+        {"type": "sql", "delay_ms": 10, "data": {"sql": "SELECT s.County, COUNT(*) AS schools\nFROM satscores AS t\nJOIN schools AS s ON s.CDSCode = t.cds\nWHERE t.AvgScrMath > 600\nGROUP BY s.County\nORDER BY schools DESC\nLIMIT 8", "repaired": false}},
+        {"type": "result", "delay_ms": 25, "data": {"columns": ["County", "schools"], "rows": [["Los Angeles", "41"], ["Santa Clara", "28"], ["Orange", "22"], ["San Diego", "17"], ["Alameda", "13"], ["San Mateo", "11"], ["Contra Costa", "10"], ["Ventura", "6"]], "truncated": false}},
+        {"type": "done", "delay_ms": 2, "data": {"turns": 5, "tool_calls": 5, "cost_usd": 0.0021, "input_tokens": 20310, "output_tokens": 520, "latency_ms": 7310}}
+      ]
+    },
+    {
+      "question": "How many schools opened each year from 2005 to 2014?",
+      "events": [
+        {"type": "context", "delay_ms": 330, "data": {"mode": "routed", "tokens": 3380, "tables": ["schools", "frpm", "school_openings_permits", "satscores", "district_boundaries", "school_district_budgets", "student_enrollment_history", "charter_authorizers", "county_population_2019", "school_bus_routes", "building_inspections", "teacher_salaries_ca"]}},
+        {"type": "tool", "delay_ms": 1400, "data": {"turn": 1, "name": "search_tables", "input": "{\"query\":\"school open date year\"}", "summary": "10 tables", "error": false, "ms": 175}},
+        {"type": "tool", "delay_ms": 1100, "data": {"turn": 2, "name": "describe_table", "input": "{\"table\":\"schools\"}", "summary": "schools: 49 columns", "error": false, "ms": 4}},
+        {"type": "tool", "delay_ms": 1250, "data": {"turn": 3, "name": "sample_values", "input": "{\"column\":\"OpenDate\",\"table\":\"schools\"}", "summary": "20 values (more exist)", "error": false, "ms": 14}},
+        {"type": "tool", "delay_ms": 1000, "data": {"turn": 4, "name": "submit_sql", "input": "SELECT strftime('%Y', OpenDate) AS year, COUNT(*) AS schools_opened FROM schools WHERE year BETWEEN '2005' AND '2014' GROUP BY year ORDER BY year", "summary": "accepted", "error": false, "ms": 0}},
+        {"type": "sql", "delay_ms": 1700, "data": {"sql": "SELECT strftime('%Y', OpenDate) AS year, COUNT(*) AS schools_opened\nFROM schools\nWHERE strftime('%Y', OpenDate) BETWEEN '2005' AND '2014'\nGROUP BY year\nORDER BY year", "repaired": true}},
+        {"type": "result", "delay_ms": 18, "data": {"columns": ["year", "schools_opened"], "rows": [["2005", "412"], ["2006", "389"], ["2007", "436"], ["2008", "401"], ["2009", "352"], ["2010", "318"], ["2011", "297"], ["2012", "284"], ["2013", "301"], ["2014", "276"]], "truncated": false}},
+        {"type": "done", "delay_ms": 2, "data": {"turns": 4, "tool_calls": 4, "cost_usd": 0.0024, "input_tokens": 21950, "output_tokens": 640, "latency_ms": 6890}}
+      ]
+    }
+  ]
+}
