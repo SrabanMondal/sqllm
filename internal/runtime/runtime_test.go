@@ -95,6 +95,45 @@ func TestResolvePrivacy(t *testing.T) {
 	}
 }
 
+func TestResolvePricing(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("SQLLM_API_KEY", "k")
+	const priced = openAIProfileYAML + `pricing:
+  rt-test-priced-model:
+    input_per_mtok: 0.5
+    output_per_mtok: 3
+  rt-test-cached-model:
+    input_per_mtok: 1
+    output_per_mtok: 2
+    cached_input_per_mtok: 0.1
+`
+	rt, err := ResolveRuntime(parseProfile(t, priced))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := rt.Pricing["rt-test-priced-model"]; p != (llm.Price{InputPerMTok: 0.5, OutputPerMTok: 3, CachedInputPerMTok: 0.5}) {
+		t.Errorf("priced = %+v (cached input defaults to input)", p)
+	}
+	if p := rt.Pricing["rt-test-cached-model"]; p.CachedInputPerMTok != 0.1 {
+		t.Errorf("cached = %+v", p)
+	}
+	if !llm.PriceKnown("rt-test-priced-model") || llm.PriceKnown("some-chat-model") {
+		t.Error("PriceKnown must follow the profile's pricing")
+	}
+	if got := llm.EstimateCost("rt-test-priced-model", 1e6, 1e6, false); got != 3.5 {
+		t.Errorf("cost = %v", got)
+	}
+
+	for _, bad := range []string{
+		"pricing:\n  m:\n    input_per_mtok: 1\n",
+		"pricing:\n  m:\n    input_per_mtok: -1\n    output_per_mtok: 1\n",
+	} {
+		if _, err := ResolveRuntime(parseProfile(t, openAIProfileYAML+bad)); err == nil {
+			t.Errorf("accepted bad pricing %q", bad)
+		}
+	}
+}
+
 func TestResolveOpenAIProfile(t *testing.T) {
 	isolateHome(t)
 	t.Setenv("SQLLM_API_KEY", "router-key")

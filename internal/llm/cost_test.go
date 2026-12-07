@@ -63,6 +63,39 @@ func TestLongContextTierCountsCachedInput(t *testing.T) {
 	}
 }
 
+func TestRegisteredPriceFallbackAndPriceKnown(t *testing.T) {
+	const model = "test-registered-model-d2"
+	if PriceKnown(model) || EstimateUsageCost(model, Usage{InputTokens: 1e6}, false) != 0 {
+		t.Fatal("unregistered model must be unknown and free")
+	}
+	if !PriceKnown("claude-haiku-5-5") {
+		t.Error("built-in model must be known")
+	}
+
+	RegisterPrice(model, Price{InputPerMTok: 0.30, OutputPerMTok: 2.50, CachedInputPerMTok: 0.03})
+	if !PriceKnown(model) {
+		t.Fatal("registered model must be known")
+	}
+	u := Usage{InputTokens: 1e6, CacheReadTokens: 1e6, CacheWriteTokens: 1e6, OutputTokens: 1e6}
+	if got := EstimateUsageCost(model, u, false); !near(got, 0.30+0.03+0.30+2.50) {
+		t.Errorf("registered cost = %v", got)
+	}
+	if got := EstimateUsageCost(model, u, true); !near(got, (0.30+0.03+0.30+2.50)/2) {
+		t.Errorf("registered batch cost = %v", got)
+	}
+	m := NewMeter()
+	m.Record(" "+model+" ", Usage{OutputTokens: 1e6}, false)
+	if !near(m.CostUSD(), 2.50) {
+		t.Errorf("meter cost = %v", m.CostUSD())
+	}
+
+	// A built-in model keeps its built-in price.
+	RegisterPrice("claude-haiku-5-5", Price{InputPerMTok: 100, OutputPerMTok: 100})
+	if got := EstimateCost("claude-haiku-5-5", 50_000, 1_000, false); !near(got, 0.0055) {
+		t.Errorf("built-in price overridden: %v", got)
+	}
+}
+
 func TestMeterIsConcurrencySafeAndIndependent(t *testing.T) {
 	m := NewMeter()
 	var wg sync.WaitGroup

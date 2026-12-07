@@ -1,10 +1,13 @@
 package llm
 
-import "strings"
+import (
+	"strings"
+	"sync"
+)
 
 // Prices in USD per million tokens (input, output) for one request. Batch
-// requests cost half. Models not listed (for example free router models) are
-// counted as $0. Check current prices at
+// requests cost half. Models not listed use a registered Price (RegisterPrice,
+// from a profile's pricing block) or are counted as $0. Check current prices at
 // https://platform.claude.com/docs/en/about-claude/pricing before relying on these.
 var modelPrices = map[string][2]float64{
 	"claude-haiku-5-5":  {0.10, 0.50},
@@ -31,10 +34,53 @@ var longContextPrices = map[string]longContext{
 	"claude-haiku-5-5": {above: 100_000, in: 0.50, out: 2.50},
 }
 
-// PriceFor returns the per-million input and output price for a model.
+// Price is a model's price in USD per million tokens, for models outside the
+// built-in table (set from a profile's pricing block). CachedInputPerMTok
+// prices cache reads; cache writes are priced as input.
+type Price struct {
+	InputPerMTok       float64
+	OutputPerMTok      float64
+	CachedInputPerMTok float64
+}
+
+var (
+	customMu     sync.RWMutex
+	customPrices = map[string]Price{}
+)
+
+// RegisterPrice sets the price of a model that is not in the built-in table.
+// A built-in model keeps its built-in price. Safe for concurrent use.
+func RegisterPrice(model string, p Price) {
+	customMu.Lock()
+	customPrices[strings.TrimSpace(model)] = p
+	customMu.Unlock()
+}
+
+func customPrice(model string) (Price, bool) {
+	customMu.RLock()
+	defer customMu.RUnlock()
+	p, ok := customPrices[strings.TrimSpace(model)]
+	return p, ok
+}
+
+// PriceKnown reports whether model has a price, built in or registered. A
+// spend cap cannot hold for a model whose price is unknown: its cost counts
+// as $0.
+func PriceKnown(model string) bool {
+	_, _, ok := PriceFor(model)
+	return ok
+}
+
+// PriceFor returns the per-million input and output price for a model: the
+// built-in price, else a registered one.
 func PriceFor(model string) (in, out float64, ok bool) {
-	p, ok := modelPrices[strings.TrimSpace(model)]
-	return p[0], p[1], ok
+	if p, ok := modelPrices[strings.TrimSpace(model)]; ok {
+		return p[0], p[1], true
+	}
+	if p, ok := customPrice(model); ok {
+		return p.InputPerMTok, p.OutputPerMTok, true
+	}
+	return 0, 0, false
 }
 
 // EstimateCost prices ONE request without prompt caching (batch = half
@@ -47,11 +93,26 @@ func EstimateCost(model string, inputTokens, outputTokens int64, batch bool) flo
 // EstimateUsageCost prices ONE request from its usage. Cache reads cost 0.1x
 // and cache writes 1.25x the input price. The long-context tier is chosen by
 // the request's total input (uncached + cache read + cache write).
+//
+// A model outside the built-in table uses its registered Price (no long
+// context tier) and costs 0 when it has none.
 func EstimateUsageCost(model string, u Usage, batch bool) float64 {
-	in, out, ok := PriceFor(model)
+	p, ok := modelPrices[strings.TrimSpace(model)]
 	if !ok {
-		return 0
+		cp, ok := customPrice(model)
+		if !ok {
+			return 0
+		}
+		c := (float64(u.InputTokens)*cp.InputPerMTok +
+			float64(u.CacheReadTokens)*cp.CachedInputPerMTok +
+			float64(u.CacheWriteTokens)*cp.InputPerMTok +
+			float64(u.OutputTokens)*cp.OutputPerMTok) / 1e6
+		if batch {
+			c /= 2
+		}
+		return c
 	}
+	in, out := p[0], p[1]
 	if lc, ok := longContextPrices[strings.TrimSpace(model)]; ok && u.TotalInput() > lc.above {
 		in, out = lc.in, lc.out
 	}

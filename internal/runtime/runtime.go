@@ -47,6 +47,11 @@ type Runtime struct {
 	// db.PrivacyShape or db.PrivacySchema.
 	Privacy string
 
+	// Pricing is the profile's pricing block, keyed by model id. ResolveRuntime
+	// registers it with llm (llm.RegisterPrice), so llm.PriceKnown answers for
+	// these models too.
+	Pricing map[string]llm.Price
+
 	// Meter and Pacer are passed to every client built by ClientConfig.
 	// nil means llm.DefaultMeter / llm.DefaultPacer.
 	Meter *llm.Meter
@@ -149,7 +154,41 @@ func ResolveRuntime(p *config.Profile) (*Runtime, error) {
 	if err := resolveEmbedding(rt, p, name); err != nil {
 		return nil, err
 	}
+	if err := resolvePricing(rt, p, name); err != nil {
+		return nil, err
+	}
 	return rt, nil
+}
+
+// resolvePricing validates the profile's pricing block and registers each
+// price with llm, so llm.EstimateUsageCost, the Meter and llm.PriceKnown see
+// it.
+func resolvePricing(rt *Runtime, p *config.Profile, name string) error {
+	if len(p.Pricing) == 0 {
+		return nil
+	}
+	rt.Pricing = make(map[string]llm.Price, len(p.Pricing))
+	for model, mp := range p.Pricing {
+		model = strings.TrimSpace(model)
+		if model == "" {
+			return fmt.Errorf("profile %q: pricing has an empty model id", name)
+		}
+		if mp.InputPerMTok == nil || mp.OutputPerMTok == nil {
+			return fmt.Errorf("profile %q: pricing.%s needs input_per_mtok and output_per_mtok", name, model)
+		}
+		price := llm.Price{InputPerMTok: *mp.InputPerMTok, OutputPerMTok: *mp.OutputPerMTok, CachedInputPerMTok: *mp.InputPerMTok}
+		if mp.CachedInputPerMTok != nil {
+			price.CachedInputPerMTok = *mp.CachedInputPerMTok
+		}
+		if price.InputPerMTok < 0 || price.OutputPerMTok < 0 || price.CachedInputPerMTok < 0 {
+			return fmt.Errorf("profile %q: pricing.%s has a negative price", name, model)
+		}
+		rt.Pricing[model] = price
+	}
+	for model, price := range rt.Pricing {
+		llm.RegisterPrice(model, price)
+	}
+	return nil
 }
 
 func resolveEmbedding(rt *Runtime, p *config.Profile, name string) error {

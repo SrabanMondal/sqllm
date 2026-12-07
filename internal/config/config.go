@@ -64,6 +64,19 @@ type Profile struct {
 	// Privacy decides how much real data column profiles hold and so how
 	// much can reach a model: samples (default when empty), shape or schema.
 	Privacy string `yaml:"privacy,omitempty" json:"privacy,omitempty"`
+	// Pricing gives prices for models outside sqllm's built-in price table,
+	// keyed by model id, so cost estimates and spend caps work for them.
+	// Built-in models keep their built-in price.
+	Pricing map[string]ModelPrice `yaml:"pricing,omitempty" json:"pricing,omitempty"`
+}
+
+// ModelPrice is one model's price in USD per million tokens. Input and
+// output are required. CachedInputPerMTok prices cached input tokens; when
+// omitted they are priced as input (never underestimates).
+type ModelPrice struct {
+	InputPerMTok       *float64 `yaml:"input_per_mtok" json:"input_per_mtok"`
+	OutputPerMTok      *float64 `yaml:"output_per_mtok" json:"output_per_mtok"`
+	CachedInputPerMTok *float64 `yaml:"cached_input_per_mtok,omitempty" json:"cached_input_per_mtok,omitempty"`
 }
 
 type globalConfig struct {
