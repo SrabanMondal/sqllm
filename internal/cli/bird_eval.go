@@ -593,7 +593,7 @@ func countDone(qs []bench.Question, opts birdEvalOptions, model string, doneKeys
 // network, 5xx), which say nothing about the model's SQL ability.
 func isProviderError(err error) bool {
 	msg := err.Error()
-	return llm.IsBusy(err) || strings.Contains(msg, "LLM API request failed") ||
+	return llm.IsBusy(err) || llm.IsUnavailable(err) || strings.Contains(msg, "LLM API request failed") ||
 		strings.Contains(msg, "LLM request failed after")
 }
 

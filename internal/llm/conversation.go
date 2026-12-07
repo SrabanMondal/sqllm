@@ -151,8 +151,8 @@ type Converser interface {
 // backoff as GenerateWithRetry (HTTP 429, 5xx including 529 overloaded,
 // timeouts). It stops early when ctx is done. log may be nil.
 func ConverseWithRetry(ctx context.Context, c Converser, req ConverseRequest, log *slog.Logger) (*ConverseResponse, error) {
-	return withRetry(ctx, "converse", log, func() (*ConverseResponse, error) {
-		return c.Converse(ctx, req)
+	return withRetry(ctx, "converse", log, func(cctx context.Context) (*ConverseResponse, error) {
+		return c.Converse(cctx, req)
 	})
 }
 

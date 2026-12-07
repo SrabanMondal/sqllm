@@ -205,14 +205,32 @@ func (c *OpenAICompatClient) resolveModel(model string) (string, error) {
 	return resolved, nil
 }
 
-// httpError keeps the status code (used by retry classification) plus a
-// short slice of the body for diagnosis.
-func httpError(status int, body []byte) error {
+// HTTPError is a non-200 reply of an OpenAI-compatible endpoint. Its text
+// keeps the status (used by retry classification) and a short slice of the
+// body; the classification of errors no retry can fix reads more of the body
+// (a "retryable": false may come late in it).
+type HTTPError struct {
+	Status int
+	// Text is the start of the body, safe to log.
+	Text string
+	body string
+}
+
+func (e *HTTPError) Error() string {
+	return fmt.Sprintf("LLM API request failed: HTTP %d: %s", e.Status, e.Text)
+}
+
+// httpError builds the error of a non-200 reply.
+func httpError(status int, body []byte) *HTTPError {
 	text := strings.TrimSpace(string(body))
+	full := text
+	if len(full) > 16<<10 {
+		full = full[:16<<10]
+	}
 	if len(text) > 300 {
 		text = text[:300] + "..."
 	}
-	return fmt.Errorf("LLM API request failed: HTTP %d: %s", status, text)
+	return &HTTPError{Status: status, Text: text, body: full}
 }
 
 // post sends a JSON body to path and returns the response body of a 200 reply.
@@ -470,7 +488,9 @@ func (c *OpenAICompatClient) EmbedContext(ctx context.Context, model string, inp
 	log := resolveLogger(c.Log)
 	log.Info("sending embedding request", "base_url", c.baseURL(), "model", resolvedModel)
 
-	bodyText, err := c.post(ctx, "/embeddings", openAIEmbeddingRequest{Model: resolvedModel, Input: input}, log)
+	cctx, cancel := callContext(ctx)
+	defer cancel()
+	bodyText, err := c.post(cctx, "/embeddings", openAIEmbeddingRequest{Model: resolvedModel, Input: input}, log)
 	if err != nil {
 		return nil, err
 	}
