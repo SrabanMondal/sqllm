@@ -97,7 +97,7 @@ func TestServeChainFailsOverThroughRealRetries(t *testing.T) {
 			t.Fatalf("error event: %v", e.Data)
 		}
 	}
-	if switching == nil || switching["message"] != "Groq is busy; trying NVIDIA ("+serveTestModel+")…" {
+	if switching == nil || switching["message"] != "Groq: rate-limited; trying NVIDIA ("+serveTestModel+")…" {
 		t.Fatalf("switching = %v in %s", switching, eventTypes(evs))
 	}
 	if sqlAt < switchAt {
@@ -278,8 +278,141 @@ func TestServeProfilesFlags(t *testing.T) {
 		t.Errorf("negative cooldown: %v", err)
 	}
 	got, err := parseProfileList(" groq, nim ,,openrouter ")
-	if err != nil || strings.Join(got, "|") != "groq|nim|openrouter" {
+	if err != nil || fmt.Sprint(got) != "[groq nim openrouter]" {
 		t.Errorf("parse = %v, %v", got, err)
+	}
+	if err := runServe(ctx, serveOptions{QuestionTimeout: time.Minute, Profiles: "a", CallTimeout: -time.Second}); err == nil || !strings.Contains(err.Error(), "negative") {
+		t.Errorf("negative call timeout: %v", err)
+	}
+	if err := runServe(ctx, serveOptions{QuestionTimeout: time.Minute, Profiles: "a", MaxAttempts: -1}); err == nil || !strings.Contains(err.Error(), "negative") {
+		t.Errorf("negative max attempts: %v", err)
+	}
+}
+
+// name@model entries: split at the first @, model ids keep ':' and '/', one
+// profile may appear with many models, an exact repeat is refused.
+func TestParseProfileEntries(t *testing.T) {
+	got, err := parseProfileList("openrouter@google/gemma-4-31b-it:free, openrouter@meta-llama/llama-4:free,groq, xkiro@org/m@v2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []profileEntry{
+		{"openrouter", "google/gemma-4-31b-it:free"},
+		{"openrouter", "meta-llama/llama-4:free"},
+		{"groq", ""},
+		{"xkiro", "org/m@v2"},
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("entries = %v, want %v", got, want)
+	}
+	for in, msg := range map[string]string{
+		"a@m,a@m":   "twice",
+		"@m":        "both parts",
+		"a@":        "both parts",
+		"a@ ,b":     "both parts",
+		"groq,groq": "twice",
+	} {
+		if _, err := parseProfileList(in); err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("%q: err = %v, want %q", in, err, msg)
+		}
+	}
+}
+
+// writeWildcardProfile writes a profile whose pricing block holds only "*".
+func writeWildcardProfile(t *testing.T, home, name, dbPath, model string) {
+	t.Helper()
+	dir := filepath.Join(home, ".sqllm", "profiles")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	y := fmt.Sprintf(`name: %s
+database_url: "%s"
+provider: openai
+openai:
+  base_url: https://openrouter.ai/api/v1
+embedding:
+  provider: openai
+  base_url: http://localhost:11434/v1
+models:
+  intent: %s
+  sql: %s
+  embedding: nomic
+pricing:
+  "*":
+    input_per_mtok: 0
+    output_per_mtok: 0
+`, name, filepath.ToSlash(dbPath), model, model)
+	if err := os.WriteFile(filepath.Join(dir, name+".yaml"), []byte(y), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A "*" price covers the profile's own model and every name@model entry, so
+// a daily cap holds over a long free chain; built-in prices still win.
+func TestWildcardPricing(t *testing.T) {
+	home := tempHome(t)
+	dbA := filepath.Join(home, "a.db")
+	writeWildcardProfile(t, home, "orw", dbA, "d7-own/model:free")
+	writeProfile(t, home, "groq", dbA, "nomic", "d7-groq")
+
+	entries, err := parseProfileList("orw, orw@d7-vendor/gemma-x:free, orw@d7-vendor/llama-y:free, orw@claude-haiku-5-5, groq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	links, err := loadServeLinks("", entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(links) != 5 || links[1].rt.Models.SQL != "d7-vendor/gemma-x:free" || links[1].rt.Models.Intent != "d7-vendor/gemma-x:free" || links[1].name != "orw" {
+		t.Fatalf("links = %+v", links)
+	}
+	if links[0].rt.Models.SQL != "d7-own/model:free" {
+		t.Errorf("plain entry model = %q", links[0].rt.Models.SQL)
+	}
+	for _, m := range []string{"d7-own/model:free", "d7-vendor/gemma-x:free", "d7-vendor/llama-y:free"} {
+		if in, out, ok := llm.PriceFor(m); !ok || in != 0 || out != 0 {
+			t.Errorf("%s: price %v %v %v", m, in, out, ok)
+		}
+	}
+	if in, _, _ := llm.PriceFor("claude-haiku-5-5"); in != 0.10 {
+		t.Errorf("built-in price overridden by the wildcard: %v", in)
+	}
+	if err := checkServeLinks(links, 0.3); err != nil {
+		t.Errorf("wildcard-priced chain refused under a daily cap: %v", err)
+	}
+	infos := providerInfos(links)
+	if !infos[1].Free || infos[3].Free || infos[1].Label != "OpenRouter" {
+		t.Errorf("infos = %+v", infos)
+	}
+	// Without the wildcard an override model has no price: refused under a cap.
+	links, err = loadServeLinks("", []profileEntry{{"groq", ""}, {"groq", "d7-unpriced"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkServeLinks(links, 0.3); err == nil || !strings.Contains(err.Error(), "no known price") {
+		t.Errorf("unpriced override: %v", err)
+	}
+}
+
+// Chain mode: no retries and the call time limit; one profile: the default
+// retries, and a time limit only when the flag was given.
+func TestServeCallPolicy(t *testing.T) {
+	opts := serveOptions{CallTimeout: DefaultCallTimeout, ChainRetries: 0}
+	if p := serveCallPolicy(opts, true); p == nil || p.Retries != 0 || p.CallTimeout != 20*time.Second {
+		t.Errorf("chain: %+v", p)
+	}
+	if p := serveCallPolicy(opts, false); p != nil {
+		t.Errorf("single profile, flag not set: %+v", p)
+	}
+	opts.CallTimeoutSet, opts.CallTimeout = true, 5*time.Second
+	if p := serveCallPolicy(opts, false); p == nil || p.Retries != llm.DefaultRetries || p.CallTimeout != 5*time.Second {
+		t.Errorf("single profile, flag set: %+v", p)
+	}
+	cmd := newServeCommand()
+	for flag, want := range map[string]string{"call-timeout": "20s", "chain-retries": "0", "max-attempts": "6"} {
+		if f := cmd.Flags().Lookup(flag); f == nil || f.DefValue != want {
+			t.Errorf("--%s default = %v, want %s", flag, f, want)
+		}
 	}
 }
 

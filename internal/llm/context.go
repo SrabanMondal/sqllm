@@ -78,14 +78,14 @@ func (c *composedClient) EmbedContext(ctx context.Context, model, input string) 
 
 // GenerateWithRetryContext is GenerateWithRetry under ctx.
 func (c *OpenAICompatClient) GenerateWithRetryContext(ctx context.Context, model string, prompt string, tools ...ToolDefinition) (*LLMResponse, error) {
-	return withRetry(ctx, "openai-compatible", c.Log, func() (*LLMResponse, error) {
-		return singleTurnContext(ctx, c, model, c.SystemPrompt, prompt, tools)
+	return withRetry(ctx, "openai-compatible", c.Log, func(cctx context.Context) (*LLMResponse, error) {
+		return singleTurnContext(cctx, c, model, c.SystemPrompt, prompt, tools)
 	})
 }
 
 // GenerateWithRetryContext is GenerateWithRetry under ctx.
 func (c *AnthropicClient) GenerateWithRetryContext(ctx context.Context, model string, prompt string, tools ...ToolDefinition) (*LLMResponse, error) {
-	return withRetry(ctx, "anthropic", c.Log, func() (*LLMResponse, error) {
-		return singleTurnContext(ctx, c, model, c.SystemPrompt, prompt, tools)
+	return withRetry(ctx, "anthropic", c.Log, func(cctx context.Context) (*LLMResponse, error) {
+		return singleTurnContext(cctx, c, model, c.SystemPrompt, prompt, tools)
 	})
 }

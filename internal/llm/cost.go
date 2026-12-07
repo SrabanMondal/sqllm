@@ -63,6 +63,12 @@ func customPrice(model string) (Price, bool) {
 	return p, ok
 }
 
+// HasBuiltinPrice reports whether model is in the built-in price table.
+func HasBuiltinPrice(model string) bool {
+	_, ok := modelPrices[strings.TrimSpace(model)]
+	return ok
+}
+
 // PriceKnown reports whether model has a price, built in or registered. A
 // spend cap cannot hold for a model whose price is unknown: its cost counts
 // as $0.

@@ -62,10 +62,50 @@ func retryObserver(ctx context.Context) func(RetryInfo) {
 	return fn
 }
 
+// DefaultRetries is the retries of a transient failure when the context sets
+// no CallPolicy.
+const DefaultRetries = maxLLMGenerateRetries
+
+// CallPolicy sets how the model calls made with a context retry and how long
+// each may take. A context without one gets the default: maxLLMGenerateRetries
+// retries with backoff and no per-call limit.
+type CallPolicy struct {
+	// Retries is the number of retries after a transient failure (0: none,
+	// the first failure ends the call as a *BusyError).
+	Retries int
+	// CallTimeout bounds each HTTP call (0: none). A call that runs out of it
+	// is not retried: it ends as a *BusyError whose CallTimeout is set.
+	CallTimeout time.Duration
+}
+
+type callPolicyKey struct{}
+
+// WithCallPolicy returns a context whose model calls follow p: Converse, the
+// single-turn calls of a client bound with WithContext, and embeddings (which
+// take only the time limit). It is per request, so concurrent questions with
+// different policies do not mix.
+func WithCallPolicy(ctx context.Context, p CallPolicy) context.Context {
+	return context.WithValue(ctx, callPolicyKey{}, p)
+}
+
+func callPolicyOf(ctx context.Context) (CallPolicy, bool) {
+	p, ok := ctx.Value(callPolicyKey{}).(CallPolicy)
+	return p, ok
+}
+
+// callContext bounds one call by the policy's time limit, if any.
+func callContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if p, ok := callPolicyOf(ctx); ok && p.CallTimeout > 0 {
+		return context.WithTimeout(ctx, p.CallTimeout)
+	}
+	return ctx, func() {}
+}
+
 // BusyError is a model call that kept failing with transient provider errors
 // (HTTP 429 or 5xx, timeouts, dropped connections): its retries were used
-// up, or its context ended while it was still retrying. Callers should stop
-// rather than make more calls to the same provider.
+// up, its context ended while it was still retrying, or one call ran out of
+// the CallPolicy's time limit. Callers should stop rather than make more
+// calls to the same provider.
 type BusyError struct {
 	// Attempts is the number of calls made.
 	Attempts int
@@ -78,9 +118,15 @@ type BusyError struct {
 	// Interrupted is the context's error when the context ended during the
 	// retries; nil when the retries were used up.
 	Interrupted error
+	// CallTimeout is set when a call ran out of the CallPolicy's time limit
+	// (this long) with no answer.
+	CallTimeout time.Duration
 }
 
 func (e *BusyError) Error() string {
+	if e.CallTimeout > 0 {
+		return fmt.Sprintf("LLM request timed out: no answer within %s (call %d): %v", e.CallTimeout, e.Attempts, e.Err)
+	}
 	if e.Interrupted != nil {
 		return fmt.Sprintf("LLM request canceled while retrying: %v (last error: %v)", e.Interrupted, e.Err)
 	}
@@ -102,34 +148,58 @@ func IsBusy(err error) bool {
 	return errors.As(err, &b)
 }
 
+// ProviderReason is a short code for why the provider could not answer:
+// "timeout" (no answer in time), "rate_limited" (HTTP 429) or "busy".
+func (e *BusyError) ProviderReason() string {
+	switch {
+	case e.CallTimeout > 0 || e.Reason == "timeout":
+		return "timeout"
+	case e.Status == 429:
+		return "rate_limited"
+	}
+	return "busy"
+}
+
 func generateWithRetry(
 	provider string,
 	log *slog.Logger,
 	run func() (*LLMResponse, error),
 ) (*LLMResponse, error) {
-	return withRetry(context.Background(), provider, log, run)
+	return withRetry(context.Background(), provider, log, func(context.Context) (*LLMResponse, error) { return run() })
 }
 
 // withRetry runs run until it succeeds, fails with a non-transient error, or
-// maxLLMGenerateRetries retries are used. A done ctx ends the wait early.
-// Used-up retries, and a ctx that ends after a transient failure, give a
-// *BusyError. The retry observer in ctx, if any, hears of each retry.
+// its retries are used (maxLLMGenerateRetries, or the CallPolicy's in ctx).
+// Each call gets the context run is passed, bounded by the CallPolicy's time
+// limit. A done ctx ends the wait early. Used-up retries, a ctx that ends
+// after a transient failure, and a call that runs out of its time limit give
+// a *BusyError; a request the provider will not take however often it is
+// sent (quota used up, too large, bad key, ...) gives an *UnavailableError at
+// once. The retry observer in ctx, if any, hears of each retry.
 func withRetry[T any](
 	ctx context.Context,
 	provider string,
 	log *slog.Logger,
-	run func() (T, error),
+	run func(context.Context) (T, error),
 ) (T, error) {
 	var zero T
 	var lastErr error
 	logger := resolveLogger(log)
 	observe := retryObserver(ctx)
+	maxRetries := maxLLMGenerateRetries
+	policy, custom := callPolicyOf(ctx)
+	if custom {
+		maxRetries = max(policy.Retries, 0)
+	}
 	busy := func(attempts int, interrupted error) error {
 		return &BusyError{Attempts: attempts, Status: httpStatusOf(lastErr), Reason: retryReason(lastErr), Err: lastErr, Interrupted: interrupted}
 	}
 
-	for attempt := 0; attempt <= maxLLMGenerateRetries; attempt++ {
-		resp, err := run()
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		cctx, cancel := callContext(ctx)
+		resp, err := run(cctx)
+		timedOut := err != nil && cctx.Err() != nil && ctx.Err() == nil
+		cancel()
 		if err == nil {
 			return resp, nil
 		}
@@ -142,12 +212,20 @@ func withRetry[T any](
 			}
 			return zero, err
 		}
+		if timedOut {
+			logger.Warn("LLM call ran out of its time limit; not retried", "provider", provider, "limit", policy.CallTimeout)
+			return zero, &BusyError{Attempts: attempt + 1, Reason: "timeout", Err: err, CallTimeout: policy.CallTimeout}
+		}
+		if u := unavailableError(err); u != nil {
+			logger.Warn("LLM provider cannot take the request; not retried", "provider", provider, "reason", u.Reason, "status", u.Status)
+			return zero, u
+		}
 		if !isTransientLLMError(err) {
 			return zero, err
 		}
 		lastErr = err
 
-		if attempt == maxLLMGenerateRetries {
+		if attempt == maxRetries {
 			break
 		}
 
@@ -156,13 +234,13 @@ func withRetry[T any](
 			"transient LLM error; retrying",
 			"provider", provider,
 			"attempt", attempt+1,
-			"max_retries", maxLLMGenerateRetries,
+			"max_retries", maxRetries,
 			"delay_ms", delay.Milliseconds(),
 			"error", err,
 		)
 		if observe != nil {
 			observe(RetryInfo{
-				Attempt: attempt + 1, MaxAttempts: maxLLMGenerateRetries, Delay: delay,
+				Attempt: attempt + 1, MaxAttempts: maxRetries, Delay: delay,
 				Status: httpStatusOf(err), Reason: retryReason(err),
 			})
 		}
@@ -175,7 +253,7 @@ func withRetry[T any](
 		}
 	}
 
-	return zero, busy(maxLLMGenerateRetries+1, nil)
+	return zero, busy(maxRetries+1, nil)
 }
 
 var httpStatusRe = regexp.MustCompile(`(?i)\bhttp (\d{3})\b`)

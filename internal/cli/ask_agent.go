@@ -152,9 +152,10 @@ func (r *agentRun) loop() (Generation, error) {
 		}
 		resp, err := r.send(ctx, pending)
 		if err != nil {
-			// A provider that is still failing after its retries will not
-			// answer a final call either: stop now.
-			if llm.IsBusy(err) {
+			// A provider that is still failing after its retries, or that
+			// refuses the request outright, will not answer a final call
+			// either: stop now.
+			if llm.IsBusy(err) || llm.IsUnavailable(err) {
 				r.log.Warn("agent stopping: the model provider is busy", "turns", r.turns, "error", err)
 				return Generation{}, fmt.Errorf("agent turn %d failed: %w", r.turns+1, err)
 			}

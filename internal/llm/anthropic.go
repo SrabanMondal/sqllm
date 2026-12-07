@@ -259,7 +259,12 @@ func (c *AnthropicClient) Converse(ctx context.Context, req ConverseRequest) (*C
 	pacerOrDefault(c.Pacer).Wait()
 	meter := meterOrDefault(c.Meter)
 	meter.CountRequest()
-	msg, err := c.client.Messages.New(ctx, p)
+	var reqOpts []option.RequestOption
+	if pol, ok := callPolicyOf(ctx); ok && pol.Retries == 0 {
+		// The next provider is the retry: no SDK retries either.
+		reqOpts = append(reqOpts, option.WithMaxRetries(0))
+	}
+	msg, err := c.client.Messages.New(ctx, p, reqOpts...)
 	if err != nil {
 		return nil, wrapAnthropicError(err)
 	}

@@ -51,6 +51,10 @@ type Runtime struct {
 	// registers it with llm (llm.RegisterPrice), so llm.PriceKnown answers for
 	// these models too.
 	Pricing map[string]llm.Price
+	// WildcardPrice is the pricing block's "*" entry: the price of any model
+	// used with this profile that has no price of its own (nil: none). It is
+	// added to Pricing, and registered, for each chat model the runtime uses.
+	WildcardPrice *llm.Price
 
 	// Meter and Pacer are passed to every client built by ClientConfig.
 	// nil means llm.DefaultMeter / llm.DefaultPacer.
@@ -160,9 +164,47 @@ func ResolveRuntime(p *config.Profile) (*Runtime, error) {
 	return rt, nil
 }
 
+// WildcardModel is the pricing block key that prices any model of the
+// profile.
+const WildcardModel = "*"
+
+// WithChatModel returns a copy of rt whose SQL and intent model is model (a
+// --profiles entry "name@model"), with the profile's wildcard price applied
+// to it.
+func (rt *Runtime) WithChatModel(model string) *Runtime {
+	c := *rt
+	c.Models.SQL, c.Models.Intent = model, model
+	if rt.Pricing != nil {
+		c.Pricing = make(map[string]llm.Price, len(rt.Pricing)+1)
+		for k, v := range rt.Pricing {
+			c.Pricing[k] = v
+		}
+	}
+	c.applyWildcardPrice(model)
+	return &c
+}
+
+// applyWildcardPrice prices model with the wildcard price when it has
+// neither a built-in price nor its own entry in the pricing block.
+func (rt *Runtime) applyWildcardPrice(model string) {
+	model = strings.TrimSpace(model)
+	if rt.WildcardPrice == nil || model == "" || llm.HasBuiltinPrice(model) {
+		return
+	}
+	if _, ok := rt.Pricing[model]; ok {
+		return
+	}
+	if rt.Pricing == nil {
+		rt.Pricing = map[string]llm.Price{}
+	}
+	rt.Pricing[model] = *rt.WildcardPrice
+	llm.RegisterPrice(model, *rt.WildcardPrice)
+}
+
 // resolvePricing validates the profile's pricing block and registers each
 // price with llm, so llm.EstimateUsageCost, the Meter and llm.PriceKnown see
-// it.
+// it. A "*" entry is the wildcard price (applied to the profile's own chat
+// models here, and to an overriding model by WithChatModel).
 func resolvePricing(rt *Runtime, p *config.Profile, name string) error {
 	if len(p.Pricing) == 0 {
 		return nil
@@ -183,11 +225,17 @@ func resolvePricing(rt *Runtime, p *config.Profile, name string) error {
 		if price.InputPerMTok < 0 || price.OutputPerMTok < 0 || price.CachedInputPerMTok < 0 {
 			return fmt.Errorf("profile %q: pricing.%s has a negative price", name, model)
 		}
+		if model == WildcardModel {
+			rt.WildcardPrice = &price
+			continue
+		}
 		rt.Pricing[model] = price
 	}
 	for model, price := range rt.Pricing {
 		llm.RegisterPrice(model, price)
 	}
+	rt.applyWildcardPrice(rt.Models.SQL)
+	rt.applyWildcardPrice(rt.Models.Intent)
 	return nil
 }
 

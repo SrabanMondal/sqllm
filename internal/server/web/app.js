@@ -53,8 +53,7 @@
       providerLabels = {};
       for (const p of providers) providerLabels[p.name] = p.label;
       if (providers.length > 1) {
-        const free = providers.every((p) => p.free) ? "free " : "";
-        parts.push("Models: " + providers.length + " " + free + "providers, with fallback");
+        parts.push(chainSummary(providers));
         el.info.title = providers.map((p) => p.model + " via " + p.label).join("\n");
       } else if (info.model) {
         parts.push("Model: " + info.model);
@@ -67,6 +66,17 @@
       el.info.textContent = "Could not load the database details.";
       renderExamples([]);
     }
+  }
+
+  // chainSummary describes a provider chain in a few words: "12 free models
+  // across 6 providers, with fallback" (the full list is in the tooltip).
+  function chainSummary(providers) {
+    const free = providers.every((p) => p.free) ? "free " : "";
+    const labels = new Set(providers.map((p) => p.label || p.name));
+    const models = new Set(providers.map((p) => (p.label || p.name) + "\n" + p.model));
+    const m = models.size + " " + free + (models.size === 1 ? "model" : "models");
+    const across = labels.size > 1 ? " across " + labels.size + " providers" : " from " + [...labels][0];
+    return m + across + ", with fallback";
   }
 
   // showProvidersNote tells visitors which outside companies see their
