@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Code | `a98b25e` on sqllm-upgrade |
+| Code | `ef19fe1` on sqllm-upgrade |
 | Questions | BIRD Mini-Dev SQLite, the same 60 as every earlier record (`--seed 42`), evidence on |
 | Databases | L0 original (3–13 tables); L3 padded to ~1,000 tables |
 | Model | `claude-haiku-5-5`, default effort, adaptive thinking (thinking blocks kept and sent back unchanged) |

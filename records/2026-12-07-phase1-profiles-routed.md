@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Code | `d093263` on sqllm-upgrade |
+| Code | `d6f24ec` on sqllm-upgrade |
 | Questions | BIRD Mini-Dev SQLite, the same 60 as every earlier record (`--seed 42`), evidence on |
 | Databases | L0 original; L1 / L2 / L3 padded to ~50 / 200 / 1,000 tables (`bench/manifests/`) |
 | Model | `claude-haiku-5-5`, default effort; `full_schema` batched, `routed` on the normal API |
