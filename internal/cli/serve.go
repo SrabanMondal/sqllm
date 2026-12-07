@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/SrabanMondal/text2sql/internal/config"
@@ -38,7 +39,12 @@ type serveOptions struct {
 	AgentMaxCostUSD  float64
 	Replay           string
 	Record           string
+	FallbackReplay   string
+	QuestionTimeout  time.Duration
 }
+
+// DefaultQuestionTimeout is the hard deadline of one served question.
+const DefaultQuestionTimeout = 120 * time.Second
 
 func newServeCommand() *cobra.Command {
 	var opts serveOptions
@@ -54,7 +60,13 @@ concurrency limit and a question length cap.
 
 --replay <file> serves recorded answers instead: no profile, database or
 model is used, and the spend ledger is off. --record <file> (live mode) adds
-each answered question to such a file, so it can be replayed later for $0.`,
+each answered question to such a file, so it can be replayed later for $0.
+--fallback-replay <file> (live mode) plays a question's recorded answer, marked
+as recorded, when the live model is busy, the daily budget is used up or a
+limit is hit, before any SQL was sent.
+
+Each question has a hard deadline (--question-timeout). A provider that keeps
+failing (HTTP 429/5xx, timeouts) stops the question early with a "busy" error.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runServe(cmd.Context(), opts)
@@ -74,6 +86,8 @@ each answered question to such a file, so it can be replayed later for $0.`,
 	f.Float64Var(&opts.AgentMaxCostUSD, "agent-max-cost-usd", DefaultAgentMaxCostUSD, "Agent cost budget per question; also the amount reserved from the daily budget")
 	f.StringVar(&opts.Replay, "replay", "", "Serve the recorded answers of this replay file (no profile, database or model calls)")
 	f.StringVar(&opts.Record, "record", "", "Add each answered question and its events to this replay file")
+	f.StringVar(&opts.FallbackReplay, "fallback-replay", "", "Replay file whose recorded answers stand in when the live model is busy or a budget or limit refuses a question")
+	f.DurationVar(&opts.QuestionTimeout, "question-timeout", DefaultQuestionTimeout, "Hard deadline for one question (routing, agent, repair and execution)")
 	return cmd
 }
 
@@ -85,7 +99,20 @@ func runServe(ctx context.Context, opts serveOptions) error {
 		if strings.TrimSpace(opts.Record) != "" {
 			return errors.New("--replay and --record cannot be used together")
 		}
+		if strings.TrimSpace(opts.FallbackReplay) != "" {
+			return errors.New("--replay and --fallback-replay cannot be used together (--replay already answers from recordings only)")
+		}
 		return runServeReplay(ctx, opts)
+	}
+	if opts.QuestionTimeout <= 0 {
+		return errors.New("--question-timeout must be greater than zero")
+	}
+	var fallback *server.Replay
+	if strings.TrimSpace(opts.FallbackReplay) != "" {
+		var err error
+		if fallback, err = server.LoadReplay(opts.FallbackReplay); err != nil {
+			return err
+		}
 	}
 	var profile *config.Profile
 	var err error
@@ -152,6 +179,7 @@ func runServe(ctx context.Context, opts serveOptions) error {
 		budget:  budget,
 		log:     pipeLog,
 		clients: liveClients(&http.Client{Timeout: 120 * time.Second}, pipeLog),
+		timeout: opts.QuestionTimeout,
 	}
 	info := staticInfo{server.Info{
 		Database: databaseName(rt.DatabaseURL),
@@ -162,6 +190,15 @@ func runServe(ctx context.Context, opts serveOptions) error {
 	if strings.TrimSpace(opts.Record) != "" {
 		if asker, err = server.NewRecorder(asker, info, opts.Record, log); err != nil {
 			return err
+		}
+	}
+	// Outside the recorder, so fallback answers are never recorded.
+	if fallback != nil {
+		if asker, err = server.NewFallback(asker, fallback); err != nil {
+			return err
+		}
+		if len(examples) == 0 {
+			examples = fallback.Questions()
 		}
 	}
 
@@ -183,7 +220,8 @@ func runServe(ctx context.Context, opts serveOptions) error {
 
 	spent, capUSD := ledger.Status()
 	return listenAndServe(ctx, opts.Addr, srv.Handler(), log, "database", info.info.Database, "tables", info.info.Tables,
-		"model", rt.Models.SQL, "privacy", rt.Privacy, "spent_today_usd", spent, "daily_cap_usd", capUSD, "record", opts.Record)
+		"model", rt.Models.SQL, "privacy", rt.Privacy, "spent_today_usd", spent, "daily_cap_usd", capUSD, "record", opts.Record,
+		"fallback_replay", opts.FallbackReplay, "question_timeout", opts.QuestionTimeout)
 }
 
 // runServeReplay serves a replay file: no profile, database, model or spend
@@ -329,12 +367,25 @@ type pipelineAsker struct {
 	budget  AgentBudget
 	log     *slog.Logger
 	clients func(*runtimecfg.Runtime) (askClients, error)
+	// timeout is the hard deadline of one question (0: none).
+	timeout time.Duration
 }
 
 func (a *pipelineAsker) Ask(ctx context.Context, question string, emit func(server.Event)) error {
 	rt := *a.rt
 	rt.Meter = llm.NewMeter()
 	start := time.Now()
+
+	// One deadline over the whole question: routing, agent, repair and
+	// execution all run under qctx, so nothing outlives it.
+	qctx, cancel := ctx, context.CancelFunc(func() {})
+	if a.timeout > 0 {
+		qctx, cancel = context.WithTimeout(ctx, a.timeout)
+	}
+	defer cancel()
+	retries := &retryStatus{emit: emit, minGap: retryStatusGap}
+	qctx = llm.WithRetryObserver(qctx, retries.observe)
+
 	doneSent := false
 	sendDone := func() {
 		if doneSent {
@@ -366,7 +417,7 @@ func (a *pipelineAsker) Ask(ctx context.Context, question string, emit func(serv
 		RenderProfiles:  true,
 		Privacy:         rt.Privacy,
 		Agent:           a.budget,
-		Ctx:             ctx,
+		Ctx:             qctx,
 		OnEvent: func(e AskEvent) {
 			se, ok := toServerEvent(e)
 			if !ok {
@@ -379,21 +430,87 @@ func (a *pipelineAsker) Ask(ctx context.Context, question string, emit func(serv
 		},
 	})
 	sendDone()
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	if ctx.Err() != nil {
+		return ctx.Err() // the client is gone
+	}
+	if err == nil && res.ExecutionErr == nil {
+		return nil
+	}
+	if errors.Is(qctx.Err(), context.DeadlineExceeded) {
+		cause := err
+		if cause == nil {
+			cause = res.ExecutionErr
 		}
+		if llm.IsBusy(cause) || retries.seen() {
+			return server.NewError(server.KindBusy, server.BusyMessage, cause)
+		}
+		return server.NewError(server.KindTimeout, fmt.Sprintf(
+			"The question took longer than %s and was stopped. Try again, or ask a simpler question.", humanDuration(a.timeout)), cause)
+	}
+	if err != nil {
 		return classifyAskError(err)
 	}
-	if res.ExecutionErr != nil {
-		return server.NewError(server.KindQuery, "The query failed: "+server.SafeMessage(res.ExecutionErr.Error()), res.ExecutionErr)
+	return server.NewError(server.KindQuery, "The query failed: "+server.SafeMessage(res.ExecutionErr.Error()), res.ExecutionErr)
+}
+
+// retryStatusGap is the least time between two retrying status events.
+const retryStatusGap = time.Second
+
+// retryStatus turns the retry observer's reports into throttled status
+// events.
+type retryStatus struct {
+	emit   func(server.Event)
+	minGap time.Duration
+
+	mu    sync.Mutex
+	count int
+	last  time.Time
+}
+
+func (s *retryStatus) observe(ri llm.RetryInfo) {
+	s.mu.Lock()
+	s.count++
+	now := time.Now()
+	if !s.last.IsZero() && now.Sub(s.last) < s.minGap {
+		s.mu.Unlock()
+		return
 	}
-	return nil
+	s.last = now
+	s.mu.Unlock()
+	msg := "The model is busy; retrying"
+	if ri.Reason == "timeout" {
+		msg = "The model did not answer in time; retrying"
+	}
+	s.emit(server.Event{Type: server.EventStatus, Data: server.StatusData{
+		Kind:    server.StatusRetrying,
+		Message: fmt.Sprintf("%s (%d of %d)…", msg, ri.Attempt, ri.MaxAttempts),
+	}})
+}
+
+// seen reports whether any retry happened.
+func (s *retryStatus) seen() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.count > 0
+}
+
+// humanDuration writes d as "2 minutes" or "90 seconds".
+func humanDuration(d time.Duration) string {
+	if d >= time.Minute && d%time.Minute == 0 {
+		if d == time.Minute {
+			return "1 minute"
+		}
+		return fmt.Sprintf("%d minutes", int(d/time.Minute))
+	}
+	return fmt.Sprintf("%d seconds", int(d.Round(time.Second)/time.Second))
 }
 
 // classifyAskError maps a pipeline error to an error kind with a message
 // that is safe to show.
 func classifyAskError(err error) error {
+	if llm.IsBusy(err) {
+		return server.NewError(server.KindBusy, server.BusyMessage, err)
+	}
 	msg := err.Error()
 	switch {
 	case strings.Contains(msg, "query validation failed"), strings.Contains(msg, "unsafe query"):

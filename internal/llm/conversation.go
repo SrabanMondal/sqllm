@@ -159,7 +159,11 @@ func ConverseWithRetry(ctx context.Context, c Converser, req ConverseRequest, lo
 // singleTurn sends one system + user turn and returns sqllm's normalized
 // response (text joined, tool_use blocks as tool calls).
 func singleTurn(c Converser, model, system, prompt string, tools []ToolDefinition) (*LLMResponse, error) {
-	resp, err := c.Converse(context.Background(), ConverseRequest{
+	return singleTurnContext(context.Background(), c, model, system, prompt, tools)
+}
+
+func singleTurnContext(ctx context.Context, c Converser, model, system, prompt string, tools []ToolDefinition) (*LLMResponse, error) {
+	resp, err := c.Converse(ctx, ConverseRequest{
 		Model:    model,
 		System:   system,
 		Messages: []Message{UserText(prompt)},

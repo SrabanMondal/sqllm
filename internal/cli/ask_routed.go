@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/SrabanMondal/text2sql/internal/db"
+	"github.com/SrabanMondal/text2sql/internal/llm"
 )
 
 // routedStrategy is the budget-routed context (PLAN.md "New default
@@ -172,7 +173,7 @@ func rankTablesForQuestion(input AskPipelineInput, tables []db.TableSchema, log 
 		embedModel = input.Runtime.Models.Embedding
 	}
 	if input.AskClient != nil {
-		sem, err := input.Store.FindRelevantTablesWithThreshold(input.Query, len(tables), -1, input.AskClient, embedModel)
+		sem, err := input.Store.FindRelevantTablesWithThreshold(input.Query, len(tables), -1, llm.WithContext(input.ctx(), input.AskClient), embedModel)
 		if err != nil {
 			log.Warn("routed context: semantic ranking failed, using lexical ranking only", "error", err)
 		}

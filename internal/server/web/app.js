@@ -21,6 +21,7 @@
     repaired: $("repaired"),
     copy: $("copy-sql"),
     answerBlock: $("answer-block"),
+    recorded: $("recorded"),
     answer: $("answer"),
     toggle: $("view-toggle"),
     truncated: $("truncated"),
@@ -32,6 +33,8 @@
   let totalTables = 0;
   let controller = null;
   let state = null; // the current run's result, for redraws
+  let lastStepAt = 0; // when the latest real step arrived, for the wait timer
+  let tick = 0; // interval that updates the wait timer
 
   // ---------- info ----------
 
@@ -113,6 +116,8 @@
     resetRun(question);
     setBusy(true);
     const started = performance.now();
+    clearInterval(tick);
+    tick = setInterval(updatePending, 1000);
     let sawEnd = false;
     try {
       const res = await fetch("/api/ask", {
@@ -138,6 +143,7 @@
     } finally {
       if (controller === ctrl) {
         controller = null;
+        clearInterval(tick);
         setBusy(false);
         clearPending();
         if (/…$/.test(el.status.textContent)) {
@@ -180,7 +186,9 @@
   }
 
   function resetRun(question) {
-    state = { result: null, present: null, view: "chart" };
+    state = { result: null, present: null, view: "chart", recorded: false };
+    lastStepAt = performance.now();
+    el.recorded.hidden = true;
     el.run.hidden = false;
     el.runQuestion.textContent = question;
     el.status.textContent = "Working…";
@@ -207,12 +215,17 @@
       case "context":
         clearPending();
         addContextStep(d);
+        lastStepAt = performance.now();
         addPending("Thinking…");
         break;
       case "tool":
         clearPending();
         addToolStep(d);
+        lastStepAt = performance.now();
         addPending("Thinking…");
+        break;
+      case "status":
+        addStatusStep(d);
         break;
       case "sql":
         clearPending();
@@ -254,9 +267,11 @@
   }
 
   function stepCount() {
-    return el.steps.querySelectorAll(".step:not(.is-pending)").length + 1;
+    return el.steps.querySelectorAll(".step:not(.is-pending):not(.is-status)").length + 1;
   }
 
+  // addPending shows a waiting line with the seconds since the latest step,
+  // so a long wait is visibly alive.
   function addPending(text) {
     const { li, main } = stepItem("");
     li.classList.add("is-pending");
@@ -265,12 +280,54 @@
     s.className = "step-summary";
     s.textContent = text;
     main.appendChild(s);
-    li.appendChild(document.createElement("span"));
+    const ms = document.createElement("span");
+    ms.className = "step-ms";
+    li.appendChild(ms);
     el.steps.appendChild(li);
+    updatePending();
+  }
+
+  function updatePending() {
+    const secs = Math.floor((performance.now() - lastStepAt) / 1000);
+    for (const p of el.steps.querySelectorAll(".is-pending .step-ms")) {
+      p.textContent = secs >= 1 ? secs + " s" : "";
+    }
+  }
+
+  function pendingText() {
+    const p = el.steps.querySelector(".is-pending .step-summary");
+    return p ? p.textContent : "";
   }
 
   function clearPending() {
     for (const p of el.steps.querySelectorAll(".is-pending")) p.remove();
+  }
+
+  // addStatusStep shows a note about the run as a muted, unnumbered line.
+  // A retry note replaces the one before it instead of piling up.
+  function addStatusStep(d) {
+    const waiting = pendingText();
+    clearPending();
+    const last = el.steps.lastElementChild;
+    if (d.kind === "retrying" && last && last.classList.contains("is-retrying")) {
+      last.querySelector(".step-summary").textContent = d.message || "";
+    } else {
+      const { li, main } = stepItem("");
+      li.classList.add("is-status");
+      if (d.kind === "retrying") li.classList.add("is-retrying");
+      const s = document.createElement("span");
+      s.className = "step-summary";
+      s.textContent = d.message || "";
+      main.appendChild(s);
+      li.appendChild(document.createElement("span"));
+      el.steps.appendChild(li);
+    }
+    if (d.kind === "fallback") {
+      state.recorded = true;
+      lastStepAt = performance.now();
+      el.status.textContent = "Playing a recorded answer…";
+    }
+    if (waiting) addPending(waiting);
   }
 
   function addContextStep(d) {
@@ -339,9 +396,22 @@
     budget: "Today's demo budget is used up. Try the recorded examples.",
   };
 
+  // Errors that get a short bold title above the server's message.
+  const errorTitle = {
+    busy: "No live answer",
+    timeout: "The question took too long",
+  };
+
   function showError(d) {
     const msg = errorText[d.kind] || d.message || "Something went wrong. Please try again.";
-    el.error.textContent = msg;
+    el.error.textContent = "";
+    if (errorTitle[d.kind]) {
+      const title = document.createElement("strong");
+      title.className = "error-title";
+      title.textContent = errorTitle[d.kind];
+      el.error.appendChild(title);
+    }
+    el.error.appendChild(document.createTextNode(msg));
     el.error.hidden = false;
     el.status.textContent = "Stopped";
   }
@@ -404,6 +474,7 @@
   function showAnswer() {
     if (!state.result) return;
     el.answerBlock.hidden = false;
+    el.recorded.hidden = !state.recorded;
     const kind = state.present && state.present.kind;
     el.toggle.hidden = !(kind === "bar" || kind === "line");
     el.truncated.hidden = !state.result.truncated;

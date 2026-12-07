@@ -35,7 +35,8 @@ import (
 // previous one (or from the start of the run); playback caps it. "present" is
 // accepted but skipped: the server derives it from the result again. An
 // "error" event ends the run with that error (the server sends it just before
-// done). info.examples is ignored: the examples are the recorded questions.
+// done). "status" events ({message, kind}) are played back as they are.
+// info.examples is ignored: the examples are the recorded questions.
 
 // ReplayFile is a replay file's content. Note is free text for people (for
 // example, that a file is hand-made sample data); the server ignores it.
@@ -116,6 +117,12 @@ func (r *Replay) Questions() []string {
 	return append([]string(nil), r.order...)
 }
 
+// Has reports whether question has a recorded answer (same matching as Ask).
+func (r *Replay) Has(question string) bool {
+	_, ok := r.answers[questionKey(question)]
+	return ok
+}
+
 // Info describes the recorded database.
 func (r *Replay) Info() Info {
 	return Info{Database: r.info.Database, Tables: r.info.Tables, Model: r.info.Model, Privacy: r.info.Privacy, Replay: true}
@@ -189,6 +196,8 @@ func decodeEventData(e ReplayEvent) (any, error) {
 		v = &DoneData{}
 	case EventError:
 		v = &ErrorData{}
+	case EventStatus:
+		v = &StatusData{}
 	default:
 		return nil, fmt.Errorf("unknown event type %q", e.Type)
 	}
@@ -220,6 +229,8 @@ func decodeEventData(e ReplayEvent) (any, error) {
 		if d.Kind == "" {
 			d.Kind = KindProvider
 		}
+		return *d, nil
+	case *StatusData:
 		return *d, nil
 	}
 	return nil, fmt.Errorf("unknown event type %q", e.Type)

@@ -245,14 +245,30 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A budget or limit refusal is answered from a recording instead, when
+	// the Asker has one (OfflineAnswerer): no model runs and nothing is
+	// charged.
+	refuseOrRecorded := func(status int, kind ErrorKind, msg string) {
+		if oa, ok := s.cfg.Asker.(OfflineAnswerer); ok && oa.HasRecorded(q) {
+			refusal := ErrorData{Kind: kind, Message: msg}
+			_, st := s.run(w, r, q, nil, func(ctx context.Context, q string, emit func(Event)) error {
+				return oa.AnswerRecorded(ctx, q, refusal, emit)
+			})
+			s.log.Info("question", "chars", n, "cost_usd", 0, "status", "recorded:"+st, "refused", string(kind),
+				"ms", s.cfg.Now().Sub(started).Milliseconds())
+			return
+		}
+		refuse(status, kind, msg)
+	}
+
 	ok, undoRate := s.rate.Allow(clientIP(r, s.cfg.TrustProxy))
 	if !ok {
-		refuse(http.StatusTooManyRequests, KindLimit, "Too many questions from your address this hour. Please try later.")
+		refuseOrRecorded(http.StatusTooManyRequests, KindLimit, "Too many questions from your address this hour. Please try later.")
 		return
 	}
 	if !s.gate.TryAcquire() {
 		undoRate()
-		refuse(http.StatusServiceUnavailable, KindLimit, "The demo is busy answering other questions. Please try again in a minute.")
+		refuseOrRecorded(http.StatusServiceUnavailable, KindLimit, "The demo is busy answering other questions. Please try again in a minute.")
 		return
 	}
 	defer s.gate.Release()
@@ -261,18 +277,19 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 		var err error
 		if res, err = s.cfg.Ledger.Reserve(s.cfg.ReserveUSD); err != nil {
 			undoRate()
-			refuse(http.StatusTooManyRequests, KindBudget, "Today's budget for this demo is used up. Please come back tomorrow (UTC).")
+			refuseOrRecorded(http.StatusTooManyRequests, KindBudget, "Today's budget for this demo is used up. Please come back tomorrow (UTC).")
 			return
 		}
 	}
 
-	cost, status := s.run(w, r, q, res)
+	cost, status := s.run(w, r, q, res, s.cfg.Asker.Ask)
 	s.log.Info("question", "chars", n, "cost_usd", cost, "status", status, "ms", s.cfg.Now().Sub(started).Milliseconds())
 }
 
-// run streams one admitted question and commits its cost (res is nil with
-// no ledger). It returns the cost recorded and a status word for the log.
-func (s *Server) run(w http.ResponseWriter, r *http.Request, q string, res *Reservation) (float64, string) {
+// run streams one admitted question through ask and commits its cost (res
+// is nil with no ledger, or when nothing may be charged). It returns the cost
+// recorded and a status word for the log.
+func (s *Server) run(w http.ResponseWriter, r *http.Request, q string, res *Reservation, ask func(context.Context, string, func(Event)) error) (float64, string) {
 	sse := newSSE(w)
 	sse.start(http.StatusOK)
 	defer sse.close()
@@ -300,7 +317,7 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request, q string, res *Rese
 		}
 	}
 
-	err := s.askSafely(r.Context(), q, emit)
+	err := s.askSafely(r.Context(), q, emit, ask)
 	mu.Lock()
 	defer mu.Unlock()
 
@@ -333,13 +350,13 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request, q string, res *Rese
 	return cost, status
 }
 
-// askSafely calls the Asker and turns a panic into an error.
-func (s *Server) askSafely(ctx context.Context, q string, emit func(Event)) (err error) {
+// askSafely calls ask and turns a panic into an error.
+func (s *Server) askSafely(ctx context.Context, q string, emit func(Event), ask func(context.Context, string, func(Event)) error) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			s.log.Error("asker panic", "panic", p)
 			err = errors.New("internal error")
 		}
 	}()
-	return s.cfg.Asker.Ask(ctx, q, emit)
+	return ask(ctx, q, emit)
 }
