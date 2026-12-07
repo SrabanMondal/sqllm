@@ -23,6 +23,7 @@ func (routedStrategy) Generate(input AskPipelineInput, generationModel string, l
 	if err != nil {
 		return Generation{}, err
 	}
+	input.emit(AskContextEvent{Whole: rc.All, Tables: rc.Tables, Tokens: rc.Tokens})
 	prompt := input.Query + "\n\n" + rc.Text
 
 	iterTrace := AskIterationTrace{Iteration: 1, FullTables: len(rc.Tables), PromptChars: len(prompt)}

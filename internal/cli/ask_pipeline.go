@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"log/slog"
@@ -47,6 +48,12 @@ type AskPipelineInput struct {
 	// Agent holds the agent mode's per-question budgets; zero fields use the
 	// defaults.
 	Agent AgentBudget
+	// Ctx cancels the run where that is cheap (agent model calls and tools,
+	// execution); nil means context.Background().
+	Ctx context.Context
+	// OnEvent, when set, receives the run's steps (AskEvent). nil changes
+	// nothing.
+	OnEvent func(AskEvent)
 }
 
 func (in AskPipelineInput) plainClient() llm.Client {
@@ -148,8 +155,35 @@ func RunAskPipeline(input AskPipelineInput) (*AskPipelineResult, error) {
 	generationModel := input.Runtime.Models.SQL
 	log.Info("received query", "query", input.Query, "mode", strategy.Name())
 
-	gen, err := strategy.Generate(input, generationModel, log)
+	var gen Generation
+	if input.OnEvent != nil {
+		// Count tool calls on the way through, and end every run with done.
+		hook, toolCalls := input.OnEvent, 0
+		input.OnEvent = func(e AskEvent) {
+			if _, ok := e.(AskToolEvent); ok {
+				toolCalls++
+			}
+			hook(e)
+		}
+		defer func() {
+			cost, usage := runCost(input, generationModel, gen)
+			hook(AskDoneEvent{
+				Turns:        gen.Iterations,
+				ToolCalls:    toolCalls,
+				CostUSD:      cost,
+				InputTokens:  usage.TotalInput(),
+				OutputTokens: usage.OutputTokens,
+				LatencyMs:    time.Since(start).Milliseconds(),
+			})
+		}()
+	}
+	ctx := input.ctx()
+
+	gen, err = strategy.Generate(input, generationModel, log)
 	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
@@ -157,6 +191,7 @@ func RunAskPipeline(input AskPipelineInput) (*AskPipelineResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	input.emit(AskSQLEvent{SQL: finalSQL, Repaired: finalSQL != cleanSQL(gen.SQL)})
 
 	result := &AskPipelineResult{
 		FinalSQL:        finalSQL,
@@ -174,9 +209,12 @@ func RunAskPipeline(input AskPipelineInput) (*AskPipelineResult, error) {
 		return nil, err
 	}
 
-	execResult, execErr := executeQuery(targetDB, finalSQL)
+	execResult, execErr := executeQueryContext(ctx, targetDB, finalSQL)
 	result.ExecutionResult = execResult
 	result.ExecutionErr = execErr
+	if execErr == nil && execResult != nil {
+		input.emit(AskResultEvent{Columns: execResult.Columns, Rows: execResult.Rows, Truncated: execResult.Truncated})
+	}
 	return result, nil
 }
 

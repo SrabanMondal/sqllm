@@ -93,6 +93,7 @@ func (agentStrategy) Generate(input AskPipelineInput, model string, log *slog.Lo
 	if err != nil {
 		return Generation{}, fmt.Errorf("failed to load schema for agent mode: %w", err)
 	}
+	input.emit(AskContextEvent{Whole: rc.All, Tables: rc.Tables, Tokens: rc.Tokens})
 
 	r := &agentRun{
 		input:  input,
@@ -122,7 +123,9 @@ type agentRun struct {
 
 	msgs     []llm.Message // sent history, append-only
 	start    time.Time
+	base     context.Context // the caller's context; its end stops the run
 	costUSD  float64
+	usage    llm.Usage
 	turns    int
 	nudged   bool
 	lastText string // text of the latest assistant turn
@@ -133,18 +136,25 @@ type agentRun struct {
 
 func (r *agentRun) loop() (Generation, error) {
 	r.start = time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), r.budget.MaxWall)
+	r.base = r.input.ctx()
+	ctx, cancel := context.WithTimeout(r.base, r.budget.MaxWall)
 	defer cancel()
 
 	firstText := r.routed.Text + "\nQuestion: " + r.input.Query
 	pending := llm.UserText(firstText)
 
 	for {
+		if err := r.base.Err(); err != nil {
+			return Generation{}, fmt.Errorf("agent stopped: %w", err)
+		}
 		if why := r.exhausted(); why != "" {
 			return r.finish(&pending, why)
 		}
 		resp, err := r.send(ctx, pending)
 		if err != nil {
+			if r.base.Err() != nil {
+				return Generation{}, fmt.Errorf("agent stopped: %w", r.base.Err())
+			}
 			if ctx.Err() != nil {
 				return r.finish(&pending, "time budget used")
 			}
@@ -166,7 +176,9 @@ func (r *agentRun) loop() (Generation, error) {
 		for _, u := range uses {
 			iter.ToolCalls = append(iter.ToolCalls, u.Name)
 			r.log.Info("agent tool call", "turn", r.turns, "tool", u.Name, "input", u.Input)
+			t0 := time.Now()
 			out := r.env.run(u)
+			r.emitTool(u, out, t0)
 			if u.Name == toolSubmitSQL {
 				if s := cleanSQL(argString(u.Input, "sql")); s != "" {
 					r.lastSubmitted = s
@@ -214,6 +226,7 @@ func (r *agentRun) send(ctx context.Context, msg llm.Message) (*llm.ConverseResp
 	}
 	r.turns++
 	r.costUSD += llm.EstimateUsageCost(r.model, resp.Usage, false)
+	r.usage = r.usage.Add(resp.Usage)
 	r.msgs = msgs
 	if len(resp.Content) > 0 {
 		r.msgs = append(r.msgs, resp.Message())
@@ -249,6 +262,9 @@ func (r *agentRun) nearBudget() bool {
 // is the last resort, left to the pipeline's repair step.
 func (r *agentRun) finish(pending *llm.Message, why string) (Generation, error) {
 	r.log.Info("agent stopping", "reason", why, "turns", r.turns, "cost_usd", r.costUSD)
+	if err := r.base.Err(); err != nil {
+		return Generation{}, fmt.Errorf("agent stopped: %w", err)
+	}
 	if s := sqlFromText(r.lastText); s != "" {
 		r.log.Info("agent: using SQL from the model's last text", "sql", s)
 		return r.generation(s), nil
@@ -260,7 +276,7 @@ func (r *agentRun) finish(pending *llm.Message, why string) (Generation, error) 
 	} else {
 		msg = llm.UserText(agentFinalText)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), agentFinalCallTimeout)
+	ctx, cancel := context.WithTimeout(r.base, agentFinalCallTimeout)
 	defer cancel()
 	resp, err := r.send(ctx, msg)
 	if err == nil {
@@ -276,7 +292,10 @@ func (r *agentRun) finish(pending *llm.Message, why string) (Generation, error) 
 				continue
 			}
 			r.lastSubmitted = s
-			if out := r.env.submitSQL(s); out.FinalSQL != "" {
+			t0 := time.Now()
+			out := r.env.submitSQL(s)
+			r.emitTool(u, out, t0)
+			if out.FinalSQL != "" {
 				submitted = out.FinalSQL
 				break
 			}
@@ -325,7 +344,23 @@ func (r *agentRun) retrievedTables() []string {
 }
 
 func (r *agentRun) generation(sql string) Generation {
-	return Generation{SQL: sql, Iterations: r.turns, RetrievedTables: r.retrievedTables(), ContextTokens: r.routed.Tokens}
+	return Generation{SQL: sql, Iterations: r.turns, RetrievedTables: r.retrievedTables(), ContextTokens: r.routed.Tokens,
+		CostUSD: r.costUSD, Usage: r.usage}
+}
+
+// emitTool reports one tool call to the pipeline's event hook.
+func (r *agentRun) emitTool(u llm.ContentBlock, out toolOutcome, started time.Time) {
+	if r.input.OnEvent == nil {
+		return
+	}
+	r.input.emit(AskToolEvent{
+		Turn:       r.turns,
+		Name:       u.Name,
+		Input:      toolInputSummary(u.Input),
+		Summary:    toolResultSummary(out),
+		IsError:    out.IsError,
+		DurationMs: time.Since(started).Milliseconds(),
+	})
 }
 
 var sqlStartRe = regexp.MustCompile(`(?i)\b(select|with)\b`)

@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+
+	"github.com/SrabanMondal/text2sql/internal/llm"
 )
 
 // AskPipelineMode names a generation strategy used by RunAskPipeline.
@@ -44,6 +46,10 @@ type Generation struct {
 	// ContextTokens is the estimated size of the schema context sent
 	// (estimateTokens); 0 when the strategy does not report it.
 	ContextTokens int
+	// CostUSD and Usage are the strategy's own accounting of its model calls
+	// (the agent mode fills them; 0 elsewhere).
+	CostUSD float64
+	Usage   llm.Usage
 }
 
 // Strategy is one way of turning a question into SQL. Each pipeline mode is

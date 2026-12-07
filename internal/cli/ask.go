@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"net/http"
@@ -230,7 +231,11 @@ func runExplain(db *sql.DB, dbType string, query string) error {
 }
 
 func executeQuery(db *sql.DB, query string) (*QueryExecutionResult, error) {
-	rows, err := db.Query(query)
+	return executeQueryContext(context.Background(), db, query)
+}
+
+func executeQueryContext(ctx context.Context, db *sql.DB, query string) (*QueryExecutionResult, error) {
+	rows, err := db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}

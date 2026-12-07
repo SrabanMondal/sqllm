@@ -135,6 +135,9 @@ type toolOutcome struct {
 	IsError bool
 	// FinalSQL is set when submit_sql succeeded: the loop ends with it.
 	FinalSQL string
+	// Summary is a short form of a successful result for step events, e.g.
+	// "10 tables"; errors are summarised from Content.
+	Summary string
 }
 
 // run executes one tool_use block. It never panics on bad input: every
@@ -201,7 +204,15 @@ func (e *agentEnv) searchTables(query string) toolOutcome {
 		}
 		b.WriteString("\n")
 	}
-	return toolOutcome{Content: b.String()}
+	return toolOutcome{Content: b.String(), Summary: plural(len(order), "table")}
+}
+
+// plural writes "1 table", "3 tables".
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
 
 func (e *agentEnv) knows(table string) bool {
@@ -234,7 +245,7 @@ func (e *agentEnv) describeTable(name string) toolOutcome {
 	}
 	e.described[strings.ToLower(strings.TrimSpace(t.TableName))] = true
 	opt := tableRenderOptions{Profiles: e.privacy != db.PrivacySchema, Privacy: e.privacy}
-	return toolOutcome{Content: renderTableContext(t, e.intentOf, opt)}
+	return toolOutcome{Content: renderTableContext(t, e.intentOf, opt), Summary: t.TableName + ": " + plural(len(t.Columns), "column")}
 }
 
 // describedTables returns the lower-cased names shown by describe_table.
@@ -295,7 +306,7 @@ func (e *agentEnv) sampleValues(table, column, contains string) toolOutcome {
 		return e.countsOnly(t, c, contains, reason)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), agentQueryTimeout)
+	ctx, cancel := context.WithTimeout(e.input.ctx(), agentQueryTimeout)
 	defer cancel()
 	col := quoteIdent(c.Name)
 	q := fmt.Sprintf("SELECT %s, COUNT(*) FROM %s", col, quoteIdent(t.TableName))
@@ -347,7 +358,7 @@ func (e *agentEnv) sampleValues(table, column, contains string) toolOutcome {
 	switch {
 	case len(lines) == 0:
 		b.WriteString(": no matching values\n")
-		return toolOutcome{Content: b.String()}
+		return toolOutcome{Content: b.String(), Summary: "no matching values"}
 	case more:
 		fmt.Fprintf(&b, ": top %d distinct values by row count (more exist)\n", len(lines))
 	default:
@@ -357,13 +368,17 @@ func (e *agentEnv) sampleValues(table, column, contains string) toolOutcome {
 		b.WriteString(l)
 		b.WriteString("\n")
 	}
-	return toolOutcome{Content: b.String()}
+	sum := plural(len(lines), "value")
+	if more {
+		sum += " (more exist)"
+	}
+	return toolOutcome{Content: b.String(), Summary: sum}
 }
 
 // countsOnly answers sample_values without any value: rows, non-NULL rows,
 // distinct values (and matches when contains is given).
 func (e *agentEnv) countsOnly(t db.TableSchema, c db.ColumnData, contains, reason string) toolOutcome {
-	ctx, cancel := context.WithTimeout(context.Background(), agentQueryTimeout)
+	ctx, cancel := context.WithTimeout(e.input.ctx(), agentQueryTimeout)
 	defer cancel()
 	col := quoteIdent(c.Name)
 	q := fmt.Sprintf("SELECT COUNT(*), COUNT(%s), COUNT(DISTINCT %s) FROM %s", col, col, quoteIdent(t.TableName))
@@ -382,7 +397,8 @@ func (e *agentEnv) countsOnly(t db.TableSchema, c db.ColumnData, contains, reaso
 		what = fmt.Sprintf("rows whose value contains %q", contains)
 	}
 	return toolOutcome{Content: fmt.Sprintf("%s.%s: values not shown (%s). %s: %d, non-NULL: %d, distinct values: %d\n",
-		t.TableName, c.Name, reason, what, total, nonNull, distinct)}
+		t.TableName, c.Name, reason, what, total, nonNull, distinct),
+		Summary: fmt.Sprintf("counts only: %s", plural(int(distinct), "distinct value"))}
 }
 
 // sampleLiteral writes a value as the SQL literal the model would type:
@@ -429,7 +445,7 @@ func (e *agentEnv) runQuery(query string) toolOutcome {
 	if e.conn == nil {
 		return toolError("no database connection is available for run_query")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), agentQueryTimeout)
+	ctx, cancel := context.WithTimeout(e.input.ctx(), agentQueryTimeout)
 	defer cancel()
 	rows, err := e.conn.QueryContext(ctx, query)
 	if err != nil {
@@ -488,8 +504,10 @@ func (e *agentEnv) queryRows(rows *sql.Rows, cols []string) toolOutcome {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "columns: %s\n", strings.Join(cols, " | "))
+	sum := plural(len(out), "row")
 	if capped {
 		fmt.Fprintf(&b, "rows: more than %d (showing the first %d)\n", agentQueryRowCap, agentQueryRowCap)
+		sum = fmt.Sprintf("more than %d rows", agentQueryRowCap)
 	} else {
 		fmt.Fprintf(&b, "rows: %d\n", len(out))
 	}
@@ -497,7 +515,7 @@ func (e *agentEnv) queryRows(rows *sql.Rows, cols []string) toolOutcome {
 		b.WriteString(strings.Join(r, " | "))
 		b.WriteString("\n")
 	}
-	return toolOutcome{Content: b.String()}
+	return toolOutcome{Content: b.String(), Summary: sum}
 }
 
 // queryShape returns no values: shape mode gives the row count and each
@@ -528,8 +546,10 @@ func (e *agentEnv) queryShape(rows *sql.Rows, cols []string) toolOutcome {
 	var b strings.Builder
 	fmt.Fprintf(&b, "columns: %s\n", strings.Join(cols, " | "))
 	count := fmt.Sprint(n)
+	sum := plural(int(n), "row") + " (values hidden)"
 	if capped {
 		count = fmt.Sprintf("more than %d (counted the first %d)", agentCountRowCap, agentCountRowCap)
+		sum = fmt.Sprintf("more than %d rows (values hidden)", agentCountRowCap)
 	}
 	fmt.Fprintf(&b, "rows: %s\n", count)
 	if e.privacy == db.PrivacyShape {
@@ -540,7 +560,7 @@ func (e *agentEnv) queryShape(rows *sql.Rows, cols []string) toolOutcome {
 		fmt.Fprintf(&b, "NULLs per column: %s\n", strings.Join(parts, ", "))
 	}
 	fmt.Fprintf(&b, "(privacy mode %q: row values are not shown)\n", e.privacy)
-	return toolOutcome{Content: b.String()}
+	return toolOutcome{Content: b.String(), Summary: sum}
 }
 
 func scanRow(rows *sql.Rows, n int) ([]any, error) {
@@ -570,7 +590,7 @@ func (e *agentEnv) submitSQL(query string) toolOutcome {
 	if e.conn == nil {
 		return toolError("no database connection is available to check the query")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), agentQueryTimeout)
+	ctx, cancel := context.WithTimeout(e.input.ctx(), agentQueryTimeout)
 	defer cancel()
 	rows, err := e.conn.QueryContext(ctx, query)
 	if err != nil {
@@ -590,5 +610,5 @@ func (e *agentEnv) submitSQL(query string) toolOutcome {
 	if err != nil {
 		return toolError("the query failed: %v. Fix it and call submit_sql again.", err)
 	}
-	return toolOutcome{Content: "accepted", FinalSQL: query}
+	return toolOutcome{Content: "accepted", FinalSQL: query, Summary: "accepted"}
 }

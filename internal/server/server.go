@@ -1,0 +1,293 @@
+// Package server serves the ask pipeline over HTTP: GET /api/info, POST
+// /api/ask streamed as server-sent events, and the embedded web page. It
+// knows nothing of the pipeline: an injected Asker runs a question and an
+// InfoProvider describes the database. Guards: a daily spend cap kept in a
+// ledger, a per-IP hourly limit, a concurrency limit, a question length cap
+// and a request body cap.
+package server
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+// Asker runs one question and reports its steps through emit. It should emit
+// a done event (with the run's real cost) at the end of any run that called
+// a model. Errors that should reach the client as something other than a
+// generic provider error are *AskError. Asker must stop when ctx ends.
+type Asker interface {
+	Ask(ctx context.Context, question string, emit func(Event)) error
+}
+
+// Info describes the served database.
+type Info struct {
+	Database string
+	Tables   int
+	Model    string
+	Privacy  string
+}
+
+// InfoProvider supplies Info for GET /api/info.
+type InfoProvider interface {
+	Info() Info
+}
+
+// Defaults for Config's zero fields.
+const (
+	DefaultDailyBudgetUSD   = 0.30
+	DefaultPerIPPerHour     = 10
+	DefaultMaxConcurrent    = 2
+	DefaultMaxQuestionChars = 300
+	DefaultMaxBodyBytes     = 8 << 10
+)
+
+// Config holds the server's dependencies and guards.
+type Config struct {
+	Asker  Asker
+	Info   InfoProvider
+	Ledger *Ledger
+	// ReserveUSD is held from the daily budget for each running question:
+	// the most one question may cost (the agent's cost budget).
+	ReserveUSD       float64
+	PerIPPerHour     int // 0 means DefaultPerIPPerHour; negative disables
+	MaxConcurrent    int
+	MaxQuestionChars int
+	MaxBodyBytes     int64
+	TrustProxy       bool
+	Examples         []string
+	Log              *slog.Logger
+	Now              func() time.Time
+}
+
+// Server is the HTTP layer. Build it with New and serve Handler().
+type Server struct {
+	cfg  Config
+	rate *RateLimiter
+	gate *Gate
+	log  *slog.Logger
+	mux  *http.ServeMux
+}
+
+//go:embed web
+var webFS embed.FS
+
+// New checks cfg, fills defaults and builds the routes.
+func New(cfg Config) (*Server, error) {
+	if cfg.Asker == nil || cfg.Info == nil || cfg.Ledger == nil {
+		return nil, errors.New("server: Asker, Info and Ledger are required")
+	}
+	if cfg.PerIPPerHour == 0 {
+		cfg.PerIPPerHour = DefaultPerIPPerHour
+	}
+	if cfg.MaxConcurrent <= 0 {
+		cfg.MaxConcurrent = DefaultMaxConcurrent
+	}
+	if cfg.MaxQuestionChars <= 0 {
+		cfg.MaxQuestionChars = DefaultMaxQuestionChars
+	}
+	if cfg.MaxBodyBytes <= 0 {
+		cfg.MaxBodyBytes = DefaultMaxBodyBytes
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.Examples == nil {
+		cfg.Examples = []string{}
+	}
+	s := &Server{
+		cfg:  cfg,
+		rate: NewRateLimiter(cfg.PerIPPerHour, time.Hour, cfg.Now),
+		gate: NewGate(cfg.MaxConcurrent),
+		log:  cfg.Log,
+		mux:  http.NewServeMux(),
+	}
+	web, err := fs.Sub(webFS, "web")
+	if err != nil {
+		return nil, err
+	}
+	s.mux.HandleFunc("GET /api/info", s.handleInfo)
+	s.mux.HandleFunc("POST /api/ask", s.handleAsk)
+	s.mux.Handle("GET /", http.FileServerFS(web))
+	return s, nil
+}
+
+// Handler returns the server's routes.
+func (s *Server) Handler() http.Handler { return s.mux }
+
+// infoResponse is GET /api/info's body.
+type infoResponse struct {
+	Database string     `json:"database"`
+	Tables   int        `json:"tables"`
+	Model    string     `json:"model"`
+	Privacy  string     `json:"privacy"`
+	Examples []string   `json:"examples"`
+	Budget   budgetInfo `json:"budget"`
+}
+
+type budgetInfo struct {
+	SpentTodayUSD float64 `json:"spent_today_usd"`
+	DailyCapUSD   float64 `json:"daily_cap_usd"`
+}
+
+func (s *Server) handleInfo(w http.ResponseWriter, _ *http.Request) {
+	in := s.cfg.Info.Info()
+	spent, capUSD := s.cfg.Ledger.Status()
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(infoResponse{
+		Database: in.Database, Tables: in.Tables, Model: in.Model, Privacy: in.Privacy,
+		Examples: s.cfg.Examples,
+		Budget:   budgetInfo{SpentTodayUSD: spent, DailyCapUSD: capUSD},
+	})
+}
+
+type askRequest struct {
+	Question string `json:"question"`
+}
+
+// handleAsk runs the guards, then streams the question's events. A refused
+// request gets a 4xx/5xx status and one error event. Once a run started, the
+// status is 200 and the stream ends with done (an error event, when there is
+// one, comes just before it).
+func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
+	started := s.cfg.Now()
+	refuse := func(status int, kind ErrorKind, msg string) {
+		s.log.Info("question", "status", string(kind), "http", status)
+		sse := newSSE(w)
+		sse.start(status)
+		sse.send(Event{Type: EventError, Data: ErrorData{Kind: kind, Message: msg}})
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxBodyBytes)
+	var req askRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			refuse(http.StatusRequestEntityTooLarge, KindBadRequest, "The request is too large.")
+			return
+		}
+		refuse(http.StatusBadRequest, KindBadRequest, `Send JSON like {"question": "..."}.`)
+		return
+	}
+	// The body is read: lift the server's read deadline, or it would cancel
+	// the request's context in the middle of a long answer.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
+
+	q := strings.TrimSpace(req.Question)
+	n := utf8.RuneCountInString(q)
+	switch {
+	case n == 0:
+		refuse(http.StatusBadRequest, KindBadRequest, "The question is empty.")
+		return
+	case n > s.cfg.MaxQuestionChars:
+		refuse(http.StatusBadRequest, KindBadRequest, "The question is too long (at most "+strconv.Itoa(s.cfg.MaxQuestionChars)+" characters).")
+		return
+	}
+
+	ok, undoRate := s.rate.Allow(clientIP(r, s.cfg.TrustProxy))
+	if !ok {
+		refuse(http.StatusTooManyRequests, KindLimit, "Too many questions from your address this hour. Please try later.")
+		return
+	}
+	if !s.gate.TryAcquire() {
+		undoRate()
+		refuse(http.StatusServiceUnavailable, KindLimit, "The demo is busy answering other questions. Please try again in a minute.")
+		return
+	}
+	defer s.gate.Release()
+	res, err := s.cfg.Ledger.Reserve(s.cfg.ReserveUSD)
+	if err != nil {
+		undoRate()
+		refuse(http.StatusTooManyRequests, KindBudget, "Today's budget for this demo is used up. Please come back tomorrow (UTC).")
+		return
+	}
+
+	cost, status := s.run(w, r, q, res)
+	s.log.Info("question", "chars", n, "cost_usd", cost, "status", status, "ms", s.cfg.Now().Sub(started).Milliseconds())
+}
+
+// run streams one admitted question and commits its cost. It returns the
+// cost recorded and a status word for the log.
+func (s *Server) run(w http.ResponseWriter, r *http.Request, q string, res *Reservation) (float64, string) {
+	sse := newSSE(w)
+	sse.start(http.StatusOK)
+	defer sse.close()
+
+	var mu sync.Mutex
+	var done *DoneData
+	emit := func(e Event) {
+		switch e.Type {
+		case EventDone:
+			// Held back so that an error event can come first.
+			if d, ok := e.Data.(DoneData); ok {
+				mu.Lock()
+				done = &d
+				mu.Unlock()
+			}
+			return
+		case EventError, EventPresent:
+			return // the server sends these itself
+		}
+		sse.send(e)
+		if e.Type == EventResult {
+			if rd, ok := e.Data.(ResultData); ok {
+				sse.send(Event{Type: EventPresent, Data: ChoosePresentation(rd.Columns, rd.Rows)})
+			}
+		}
+	}
+
+	err := s.askSafely(r.Context(), q, emit)
+	mu.Lock()
+	defer mu.Unlock()
+
+	// The real cost; with no done event, assume the whole reservation was
+	// spent rather than undercount.
+	cost := s.cfg.ReserveUSD
+	if done != nil {
+		cost = done.CostUSD
+	}
+	if cerr := res.Commit(cost); cerr != nil {
+		s.log.Error("ledger write failed", "error", cerr)
+	}
+
+	status := "ok"
+	if err != nil {
+		pe := publicError(err)
+		status = string(pe.Kind)
+		if r.Context().Err() != nil {
+			status = "canceled"
+		} else {
+			s.log.Warn("question failed", "kind", pe.Kind, "error", err)
+		}
+		sse.send(Event{Type: EventError, Data: pe})
+	}
+	if done != nil {
+		sse.send(Event{Type: EventDone, Data: *done})
+	}
+	return cost, status
+}
+
+// askSafely calls the Asker and turns a panic into an error.
+func (s *Server) askSafely(ctx context.Context, q string, emit func(Event)) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			s.log.Error("asker panic", "panic", p)
+			err = errors.New("internal error")
+		}
+	}()
+	return s.cfg.Asker.Ask(ctx, q, emit)
+}
