@@ -23,6 +23,7 @@ func NewRootCommand() *cobra.Command {
 		newSearchCommand(),
 		newExportCommand(),
 		newImportCommand(),
+		newServeCommand(),
 	)
 	return root
 }
