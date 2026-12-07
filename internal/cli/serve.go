@@ -92,6 +92,10 @@ func runServe(ctx context.Context, opts serveOptions) error {
 			return err
 		}
 	}
+	// An unpriced model counts as $0, so the daily cap would never hold.
+	if opts.DailyBudgetUSD > 0 && !llm.PriceKnown(rt.Models.SQL) {
+		return fmt.Errorf("model %q has no known price, so --daily-budget-usd cannot be enforced: add it to the profile's pricing block", rt.Models.SQL)
+	}
 
 	log := logger.New(false)
 	// The pipeline logs questions and SQL at Info; the server logs one line
