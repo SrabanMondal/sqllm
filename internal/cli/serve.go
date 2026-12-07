@@ -36,6 +36,8 @@ type serveOptions struct {
 	TrustProxy       bool
 	Privacy          string
 	AgentMaxCostUSD  float64
+	Replay           string
+	Record           string
 }
 
 func newServeCommand() *cobra.Command {
@@ -48,7 +50,11 @@ func newServeCommand() *cobra.Command {
   POST /api/ask   {"question": "..."} answered as text/event-stream
   GET  /          the web page
 Guards: a daily spend cap kept in a ledger file, a per-IP hourly limit, a
-concurrency limit and a question length cap.`,
+concurrency limit and a question length cap.
+
+--replay <file> serves recorded answers instead: no profile, database or
+model is used, and the spend ledger is off. --record <file> (live mode) adds
+each answered question to such a file, so it can be replayed later for $0.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runServe(cmd.Context(), opts)
@@ -66,12 +72,20 @@ concurrency limit and a question length cap.`,
 	f.BoolVar(&opts.TrustProxy, "trust-proxy", false, "Take the client IP from X-Forwarded-For (only behind a proxy you run)")
 	f.StringVar(&opts.Privacy, "privacy", "", "Privacy mode override: samples, shape, schema or samples-unmasked (public data only)")
 	f.Float64Var(&opts.AgentMaxCostUSD, "agent-max-cost-usd", DefaultAgentMaxCostUSD, "Agent cost budget per question; also the amount reserved from the daily budget")
+	f.StringVar(&opts.Replay, "replay", "", "Serve the recorded answers of this replay file (no profile, database or model calls)")
+	f.StringVar(&opts.Record, "record", "", "Add each answered question and its events to this replay file")
 	return cmd
 }
 
 func runServe(ctx context.Context, opts serveOptions) error {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if strings.TrimSpace(opts.Replay) != "" {
+		if strings.TrimSpace(opts.Record) != "" {
+			return errors.New("--replay and --record cannot be used together")
+		}
+		return runServeReplay(ctx, opts)
 	}
 	var profile *config.Profile
 	var err error
@@ -132,7 +146,7 @@ func runServe(ctx context.Context, opts serveOptions) error {
 	}
 
 	budget := AgentBudget{MaxCostUSD: opts.AgentMaxCostUSD}.withDefaults()
-	asker := &pipelineAsker{
+	var asker server.Asker = &pipelineAsker{
 		rt:      rt,
 		store:   store,
 		budget:  budget,
@@ -145,6 +159,11 @@ func runServe(ctx context.Context, opts serveOptions) error {
 		Model:    rt.Models.SQL,
 		Privacy:  rt.Privacy,
 	}}
+	if strings.TrimSpace(opts.Record) != "" {
+		if asker, err = server.NewRecorder(asker, info, opts.Record, log); err != nil {
+			return err
+		}
+	}
 
 	srv, err := server.New(server.Config{
 		Asker:            asker,
@@ -162,9 +181,43 @@ func runServe(ctx context.Context, opts serveOptions) error {
 		return err
 	}
 
+	spent, capUSD := ledger.Status()
+	return listenAndServe(ctx, opts.Addr, srv.Handler(), log, "database", info.info.Database, "tables", info.info.Tables,
+		"model", rt.Models.SQL, "privacy", rt.Privacy, "spent_today_usd", spent, "daily_cap_usd", capUSD, "record", opts.Record)
+}
+
+// runServeReplay serves a replay file: no profile, database, model or spend
+// ledger; the other guards stay on.
+func runServeReplay(ctx context.Context, opts serveOptions) error {
+	replay, err := server.LoadReplay(opts.Replay)
+	if err != nil {
+		return err
+	}
+	log := logger.New(false)
+	srv, err := server.New(server.Config{
+		Asker:            replay,
+		Info:             replay,
+		PerIPPerHour:     opts.PerIPHour,
+		MaxConcurrent:    opts.MaxConcurrent,
+		MaxQuestionChars: opts.MaxQuestionChars,
+		TrustProxy:       opts.TrustProxy,
+		Examples:         replay.Questions(),
+		Log:              log,
+	})
+	if err != nil {
+		return err
+	}
+	in := replay.Info()
+	return listenAndServe(ctx, opts.Addr, srv.Handler(), log, "replay", opts.Replay, "database", in.Database,
+		"tables", in.Tables, "answers", len(replay.Questions()))
+}
+
+// listenAndServe serves handler on addr until ctx ends or an interrupt,
+// then shuts down gracefully. logArgs go on the "serving" line.
+func listenAndServe(ctx context.Context, addr string, handler http.Handler, log *slog.Logger, logArgs ...any) error {
 	httpSrv := &http.Server{
-		Addr:              opts.Addr,
-		Handler:           srv.Handler(),
+		Addr:              addr,
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -177,9 +230,7 @@ func runServe(ctx context.Context, opts serveOptions) error {
 	errc := make(chan error, 1)
 	go func() { errc <- httpSrv.ListenAndServe() }()
 
-	spent, capUSD := ledger.Status()
-	log.Info("serving", "addr", "http://"+opts.Addr, "database", info.info.Database, "tables", info.info.Tables,
-		"model", rt.Models.SQL, "privacy", rt.Privacy, "spent_today_usd", spent, "daily_cap_usd", capUSD)
+	log.Info("serving", append([]any{"addr", "http://" + addr}, logArgs...)...)
 
 	select {
 	case err := <-errc:

@@ -3,10 +3,76 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>sqllm</title>
+<meta name="color-scheme" content="light dark">
+<title>sqllm: plain-language questions over a thousand tables</title>
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
 </head>
 <body>
-<h1>sqllm</h1>
-<p>The web page comes later. The API works now: GET /api/info and POST /api/ask.</p>
+<a class="skip" href="#question">Skip to the question box</a>
+<div class="page">
+  <header class="intro">
+    <h1>sqllm</h1>
+    <p class="lede">Ask a question in plain English. An agent finds the few tables that matter among about a thousand, writes the SQL, runs it, and shows the answer.</p>
+    <p class="meta" id="info">Loading database details&hellip;</p>
+    <p class="replay-note" id="replay-note" hidden>Offline demo: these answers were recorded from earlier runs, so only the example questions below work.</p>
+  </header>
+
+  <main>
+    <section class="ask" aria-labelledby="ask-heading">
+      <h2 id="ask-heading" class="label">Try an example</h2>
+      <ul class="examples" id="examples" aria-label="Example questions"></ul>
+
+      <form id="ask-form" class="ask-form" novalidate>
+        <label for="question" class="label">Or ask your own question</label>
+        <div class="ask-row">
+          <textarea id="question" name="question" rows="2" maxlength="300" autocomplete="off" spellcheck="true" aria-describedby="question-hint"></textarea>
+          <button type="submit" id="ask-button" class="primary">Ask</button>
+        </div>
+        <p id="question-hint" class="hint">Press Enter to ask, Shift+Enter for a new line.</p>
+      </form>
+    </section>
+
+    <section class="run" id="run" aria-labelledby="run-question" hidden>
+      <p class="run-question" id="run-question"></p>
+
+      <div class="block">
+        <div class="block-head">
+          <h2 class="label">Agent steps</h2>
+          <p class="status" id="status" role="status"></p>
+        </div>
+        <ol class="steps" id="steps" aria-live="polite" aria-relevant="additions"></ol>
+      </div>
+
+      <div class="error" id="error" role="alert" hidden></div>
+
+      <div class="block" id="sql-block" hidden>
+        <div class="block-head">
+          <h2 class="label">SQL</h2>
+          <span class="tag" id="repaired" hidden>Repaired after a failed check</span>
+          <button type="button" class="quiet" id="copy-sql">Copy</button>
+        </div>
+        <pre class="sql"><code id="sql"></code></pre>
+      </div>
+
+      <div class="block" id="answer-block" hidden>
+        <div class="block-head">
+          <h2 class="label">Answer</h2>
+          <button type="button" class="quiet" id="view-toggle" aria-pressed="false" hidden>Show table</button>
+        </div>
+        <div id="answer"></div>
+        <p class="hint" id="truncated" hidden>Showing the first 100 rows.</p>
+      </div>
+
+      <p class="stats" id="stats" hidden></p>
+    </section>
+
+    <section class="how" aria-labelledby="how-heading">
+      <h2 id="how-heading">How this works</h2>
+      <p>The database is a public one from the BIRD text-to-SQL benchmark, padded with about a thousand unrelated tables. The agent does not read them all. It searches the schema with read-only tools: it ranks tables for the question, describes the likely ones, looks at sample values, and tries test queries. Before the final SQL runs, the database checks it; if the check fails, the model gets the error and fixes the query. Everything runs on a read-only connection.</p>
+      <p><a href="https://github.com/SrabanMondal/sqllm">Source code on GitHub</a></p>
+    </section>
+  </main>
+</div>
 </body>
 </html>

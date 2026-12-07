@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,6 +37,8 @@ type Info struct {
 	Tables   int
 	Model    string
 	Privacy  string
+	// Replay is true when answers are recorded ones played back, not live.
+	Replay bool
 }
 
 // InfoProvider supplies Info for GET /api/info.
@@ -54,8 +57,10 @@ const (
 
 // Config holds the server's dependencies and guards.
 type Config struct {
-	Asker  Asker
-	Info   InfoProvider
+	Asker Asker
+	Info  InfoProvider
+	// Ledger is the daily spend cap. Nil means no spend is tracked: only for
+	// askers that never call a model, such as a Replay.
 	Ledger *Ledger
 	// ReserveUSD is held from the daily budget for each running question:
 	// the most one question may cost (the agent's cost budget).
@@ -84,8 +89,8 @@ var webFS embed.FS
 
 // New checks cfg, fills defaults and builds the routes.
 func New(cfg Config) (*Server, error) {
-	if cfg.Asker == nil || cfg.Info == nil || cfg.Ledger == nil {
-		return nil, errors.New("server: Asker, Info and Ledger are required")
+	if cfg.Asker == nil || cfg.Info == nil {
+		return nil, errors.New("server: Asker and Info are required")
 	}
 	if cfg.PerIPPerHour == 0 {
 		cfg.PerIPPerHour = DefaultPerIPPerHour
@@ -121,37 +126,79 @@ func New(cfg Config) (*Server, error) {
 	}
 	s.mux.HandleFunc("GET /api/info", s.handleInfo)
 	s.mux.HandleFunc("POST /api/ask", s.handleAsk)
-	s.mux.Handle("GET /", http.FileServerFS(web))
+	s.mux.Handle("GET /", staticHandler(web))
 	return s, nil
 }
 
 // Handler returns the server's routes.
 func (s *Server) Handler() http.Handler { return s.mux }
 
-// infoResponse is GET /api/info's body.
-type infoResponse struct {
+// pageCSP allows the page's own files only: no inline script or style, no
+// other origin.
+const pageCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+// staticTypes fixes the content types of the page's files: the OS mime
+// table (the Windows registry in particular) may map .js to text/plain.
+var staticTypes = map[string]string{
+	".html": "text/html; charset=utf-8",
+	".css":  "text/css; charset=utf-8",
+	".js":   "text/javascript; charset=utf-8",
+	".svg":  "image/svg+xml",
+	".json": "application/json",
+}
+
+// staticHandler serves the embedded page with fixed content types and a
+// strict content security policy.
+func staticHandler(files fs.FS) http.Handler {
+	fileServer := http.FileServerFS(files)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if strings.HasSuffix(p, "/") {
+			p += "index.html"
+		}
+		if ct, ok := staticTypes[strings.ToLower(path.Ext(p))]; ok {
+			w.Header().Set("Content-Type", ct)
+		}
+		h := w.Header()
+		h.Set("Content-Security-Policy", pageCSP)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-cache")
+		fileServer.ServeHTTP(w, r)
+	})
+}
+
+// InfoResponse is GET /api/info's body (and the info block of a replay
+// file).
+type InfoResponse struct {
 	Database string     `json:"database"`
 	Tables   int        `json:"tables"`
 	Model    string     `json:"model"`
 	Privacy  string     `json:"privacy"`
+	Replay   bool       `json:"replay,omitempty"`
 	Examples []string   `json:"examples"`
-	Budget   budgetInfo `json:"budget"`
+	Budget   BudgetInfo `json:"budget"`
 }
 
-type budgetInfo struct {
+// BudgetInfo is today's spend against the daily cap (both 0 with no ledger).
+type BudgetInfo struct {
 	SpentTodayUSD float64 `json:"spent_today_usd"`
 	DailyCapUSD   float64 `json:"daily_cap_usd"`
 }
 
 func (s *Server) handleInfo(w http.ResponseWriter, _ *http.Request) {
 	in := s.cfg.Info.Info()
-	spent, capUSD := s.cfg.Ledger.Status()
+	var spent, capUSD float64
+	if s.cfg.Ledger != nil {
+		spent, capUSD = s.cfg.Ledger.Status()
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(infoResponse{
+	_ = json.NewEncoder(w).Encode(InfoResponse{
 		Database: in.Database, Tables: in.Tables, Model: in.Model, Privacy: in.Privacy,
+		Replay:   in.Replay,
 		Examples: s.cfg.Examples,
-		Budget:   budgetInfo{SpentTodayUSD: spent, DailyCapUSD: capUSD},
+		Budget:   BudgetInfo{SpentTodayUSD: spent, DailyCapUSD: capUSD},
 	})
 }
 
@@ -209,19 +256,22 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.gate.Release()
-	res, err := s.cfg.Ledger.Reserve(s.cfg.ReserveUSD)
-	if err != nil {
-		undoRate()
-		refuse(http.StatusTooManyRequests, KindBudget, "Today's budget for this demo is used up. Please come back tomorrow (UTC).")
-		return
+	var res *Reservation
+	if s.cfg.Ledger != nil {
+		var err error
+		if res, err = s.cfg.Ledger.Reserve(s.cfg.ReserveUSD); err != nil {
+			undoRate()
+			refuse(http.StatusTooManyRequests, KindBudget, "Today's budget for this demo is used up. Please come back tomorrow (UTC).")
+			return
+		}
 	}
 
 	cost, status := s.run(w, r, q, res)
 	s.log.Info("question", "chars", n, "cost_usd", cost, "status", status, "ms", s.cfg.Now().Sub(started).Milliseconds())
 }
 
-// run streams one admitted question and commits its cost. It returns the
-// cost recorded and a status word for the log.
+// run streams one admitted question and commits its cost (res is nil with
+// no ledger). It returns the cost recorded and a status word for the log.
 func (s *Server) run(w http.ResponseWriter, r *http.Request, q string, res *Reservation) (float64, string) {
 	sse := newSSE(w)
 	sse.start(http.StatusOK)
@@ -260,8 +310,10 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request, q string, res *Rese
 	if done != nil {
 		cost = done.CostUSD
 	}
-	if cerr := res.Commit(cost); cerr != nil {
-		s.log.Error("ledger write failed", "error", cerr)
+	if res != nil {
+		if cerr := res.Commit(cost); cerr != nil {
+			s.log.Error("ledger write failed", "error", cerr)
+		}
 	}
 
 	status := "ok"
