@@ -106,7 +106,7 @@ func TestChainFailsOver(t *testing.T) {
 			t.Fatalf("%s: status events %d", kind, len(st))
 		}
 		sd := st[0].Data.(StatusData)
-		want := "L-groq " + failReason(kind) + "; trying L-nim (nim-model)…"
+		want := "L-groq: " + failReason(kind, "") + "; trying L-nim (nim-model)…"
 		if sd.Kind != StatusSwitching || sd.Message != want {
 			t.Errorf("%s: status = %+v, want %q", kind, sd, want)
 		}
@@ -122,8 +122,8 @@ func TestChainFailsOver(t *testing.T) {
 			t.Errorf("%s: done = %+v: want the answering provider's", kind, d)
 		}
 	}
-	if failReason(KindBusy) != "is busy" {
-		t.Error(failReason(KindBusy))
+	if failReason(KindBusy, "") != "busy" {
+		t.Error(failReason(KindBusy, ""))
 	}
 }
 
@@ -235,36 +235,147 @@ func TestChainConcurrent(t *testing.T) {
 	}
 }
 
-// An attempt another provider could follow gets half of the time left; the
-// last one all of it.
-func TestChainTimeSplit(t *testing.T) {
+// reasonErr is a provider error with a reason code, as llm's errors carry.
+type reasonErr string
+
+func (r reasonErr) Error() string          { return "provider: " + string(r) }
+func (r reasonErr) ProviderReason() string { return string(r) }
+
+// reasonRun fails like a pipeline asker whose model call failed with reason.
+func reasonRun(kind ErrorKind, reason string, calls *atomic.Int32) askFunc {
+	return func(_ context.Context, _ string, emit func(Event)) error {
+		calls.Add(1)
+		emit(Event{Type: EventDone, Data: DoneData{Turns: 1}})
+		return NewError(kind, "failed", reasonErr(reason))
+	}
+}
+
+// Each attempt may use all that is left of the question's time: no share is
+// cut off for the providers after it (the per-call limit inside the links
+// makes failures fast).
+func TestChainAttemptGetsTheTimeLeft(t *testing.T) {
 	var shares []time.Duration
 	var mu sync.Mutex
-	record := askFunc(func(ctx context.Context, _ string, _ func(Event)) error {
-		dl, _ := ctx.Deadline()
-		mu.Lock()
-		shares = append(shares, time.Until(dl))
-		mu.Unlock()
-		<-ctx.Done()
-		return ctx.Err()
-	})
-	c, err := NewChain(ChainConfig{Links: []ChainLink{link("a", record), link("b", record)}, Timeout: 400 * time.Millisecond})
+	record := func(fail bool) askFunc {
+		return func(ctx context.Context, q string, emit func(Event)) error {
+			dl, _ := ctx.Deadline()
+			mu.Lock()
+			shares = append(shares, time.Until(dl))
+			mu.Unlock()
+			if fail {
+				return NewError(KindBusy, BusyMessage, reasonErr(reasonTimeout))
+			}
+			return scriptedRun(0)(ctx, q, emit)
+		}
+	}
+	c, err := NewChain(ChainConfig{Links: []ChainLink{link("a", record(true)), link("b", record(false))}, Timeout: 400 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got collected
+	if err := c.Ask(context.Background(), "q", got.emit); err != nil {
+		t.Fatal(err)
+	}
+	if len(shares) != 2 || shares[0] < 350*time.Millisecond || shares[1] < 300*time.Millisecond {
+		t.Fatalf("shares = %v: want each about the whole 400ms left", shares)
+	}
+	if sd := got.of(EventStatus)[0].Data.(StatusData); sd.Message != "L-a: no answer in time; trying L-b (b-model)…" {
+		t.Errorf("status = %+v", sd)
+	}
+}
+
+// The switching message names the reason and the next entry's short model.
+func TestChainSwitchMessageNamesReason(t *testing.T) {
+	var a, b atomic.Int32
+	c := newTestChain(t, nil,
+		ChainLink{Name: "groq", Model: "llama", Label: "Groq", Asker: reasonRun(KindBusy, reasonQuota, &a)},
+		ChainLink{Name: "or", Model: "google/gemma-4-31b-it:free", Label: "OpenRouter", Asker: okRun(0, &b)})
+	var got collected
+	if err := c.Ask(context.Background(), "q", got.emit); err != nil {
+		t.Fatal(err)
+	}
+	if sd := got.of(EventStatus)[0].Data.(StatusData); sd.Message != "Groq: daily quota used; trying OpenRouter (gemma-4-31b-it)…" {
+		t.Errorf("status = %q", sd.Message)
+	}
+	if d := got.of(EventDone)[0].Data.(DoneData); d.Model != "google/gemma-4-31b-it:free" {
+		t.Errorf("done model = %q: the footer keeps the full id", d.Model)
+	}
+}
+
+// The cooldown depends on the reason; quota and key failures cool every
+// entry of the same profile.
+func TestChainCooldownByReason(t *testing.T) {
+	for reason, want := range map[string]time.Duration{
+		reasonQuota:       time.Hour,
+		reasonAuth:        time.Hour,
+		reasonNotFound:    time.Hour,
+		reasonTooLarge:    10 * time.Minute,
+		reasonBadRequest:  10 * time.Minute,
+		reasonRateLimited: 2 * time.Minute,
+		reasonBusy:        2 * time.Minute,
+		reasonTimeout:     2 * time.Minute,
+	} {
+		clock := &fakeClock{t: time.Unix(1_000_000, 0)}
+		var a, b, n atomic.Int32
+		c := newTestChain(t, clock,
+			ChainLink{Name: "groq", Model: "m1", Asker: reasonRun(KindProvider, reason, &a)},
+			ChainLink{Name: "groq", Model: "m2", Asker: okRun(0, &b)},
+			ChainLink{Name: "nim", Model: "m3", Asker: okRun(0, &n)})
+		if err := c.Ask(context.Background(), "q", func(Event) {}); err != nil {
+			t.Fatalf("%s: %v", reason, err)
+		}
+		if got := c.until[0].Sub(clock.now()); got != want {
+			t.Errorf("%s: cooldown %s, want %s", reason, got, want)
+		}
+		shared := reason == reasonQuota || reason == reasonAuth
+		if cooled := !c.until[1].IsZero(); cooled != shared {
+			t.Errorf("%s: same-profile entry cooled = %t, want %t", reason, cooled, shared)
+		}
+		if shared && n.Load() != 1 || !shared && b.Load() != 1 {
+			t.Errorf("%s: calls %d %d %d", reason, a.Load(), b.Load(), n.Load())
+		}
+		// Still skipped just before the end, tried again after it.
+		clock.add(want - time.Second)
+		_ = c.Ask(context.Background(), "q", func(Event) {})
+		if a.Load() != 1 {
+			t.Errorf("%s: retried while cooling", reason)
+		}
+		clock.add(2 * time.Second)
+		_ = c.Ask(context.Background(), "q", func(Event) {})
+		if a.Load() != 2 {
+			t.Errorf("%s: not retried after the cooldown", reason)
+		}
+	}
+	// A provider error with no reason does not cool.
+	c := newTestChain(t, nil, link("a", failRun(KindProvider, 0, new(atomic.Int32))), link("b", okRun(0, new(atomic.Int32))))
+	_ = c.Ask(context.Background(), "q", func(Event) {})
+	if !c.until[0].IsZero() {
+		t.Error("plain provider error cooled the link")
+	}
+}
+
+// At most MaxAttempts entries are tried for one question.
+func TestChainMaxAttempts(t *testing.T) {
+	var calls atomic.Int32
+	var links []ChainLink
+	for i := 0; i < 10; i++ {
+		links = append(links, ChainLink{Name: "p", Model: string(rune('a' + i)), Asker: reasonRun(KindBusy, reasonBusy, &calls)})
+	}
+	c, err := NewChain(ChainConfig{Links: links, Timeout: time.Minute, MaxAttempts: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var got collected
 	err = c.Ask(context.Background(), "q", got.emit)
-	if len(shares) != 2 {
-		t.Fatalf("attempts = %d, err = %v", len(shares), err)
+	var ae *AskError
+	if !asAskError(err, &ae) || ae.Message != allFailedMessage {
+		t.Fatalf("err = %v", err)
 	}
-	if shares[0] > 210*time.Millisecond || shares[0] < 150*time.Millisecond {
-		t.Errorf("first share = %s, want about half of 400ms", shares[0])
+	if calls.Load() != 3 || len(got.of(EventStatus)) != 2 {
+		t.Fatalf("calls = %d, switches = %d: want 3 attempts", calls.Load(), len(got.of(EventStatus)))
 	}
-	if shares[1] > 210*time.Millisecond || shares[1] < 120*time.Millisecond {
-		t.Errorf("last share = %s, want the rest (about 200ms)", shares[1])
-	}
-	if sd := got.of(EventStatus)[0].Data.(StatusData); sd.Message != "L-a did not answer in time; trying L-b (b-model)…" {
-		t.Errorf("status = %+v", sd)
+	if d, _ := NewChain(ChainConfig{Links: links}); d.maxAttempts != DefaultMaxAttempts {
+		t.Errorf("default max attempts = %d", d.maxAttempts)
 	}
 }
 

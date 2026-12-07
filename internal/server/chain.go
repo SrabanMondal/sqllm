@@ -10,8 +10,51 @@ import (
 )
 
 // DefaultProviderCooldown is how long a Chain skips a provider after it was
-// busy or rate-limited.
+// busy, rate-limited or slow.
 const DefaultProviderCooldown = 2 * time.Minute
+
+// Cooldowns of providers that refused a request for a reason that lasts (see
+// providerReason).
+const (
+	// LongCooldown: the quota is used up, the key was refused, or the model
+	// does not exist.
+	LongCooldown = time.Hour
+	// RequestCooldown: the request was too large for the provider's tier, or
+	// refused as it is.
+	RequestCooldown = 10 * time.Minute
+)
+
+// DefaultMaxAttempts is the most providers a Chain tries for one question.
+const DefaultMaxAttempts = 6
+
+// Reason codes of provider errors, as llm.BusyError and llm.UnavailableError
+// report them through ProviderReason (the server does not import llm).
+const (
+	reasonQuota       = "quota"
+	reasonAuth        = "auth"
+	reasonNotFound    = "not_found"
+	reasonTooLarge    = "too_large"
+	reasonBadRequest  = "bad_request"
+	reasonTimeout     = "timeout"
+	reasonRateLimited = "rate_limited"
+	reasonBusy        = "busy"
+)
+
+// providerReasoner is a provider error (in an Asker error's cause chain) that
+// knows why the provider could not answer.
+type providerReasoner interface {
+	ProviderReason() string
+}
+
+// providerReason returns the reason code of the provider error in err's
+// chain, or "".
+func providerReason(err error) string {
+	var r providerReasoner
+	if errors.As(err, &r) {
+		return r.ProviderReason()
+	}
+	return ""
+}
 
 // allFailedMessage is the error of a question that every provider of a Chain
 // failed.
@@ -31,9 +74,12 @@ type ChainConfig struct {
 	Links []ChainLink
 	// Timeout covers the whole question, over every attempt (0: none).
 	Timeout time.Duration
-	// Cooldown is how long a busy or rate-limited provider is skipped (0
-	// means DefaultProviderCooldown).
+	// Cooldown is how long a busy, rate-limited or slow provider is skipped
+	// (0 means DefaultProviderCooldown).
 	Cooldown time.Duration
+	// MaxAttempts caps the providers tried for one question (0 means
+	// DefaultMaxAttempts).
+	MaxAttempts int
 	// Now is the clock of the cooldowns (nil means time.Now).
 	Now func() time.Time
 }
@@ -41,29 +87,38 @@ type ChainConfig struct {
 // Chain is an Asker that answers each question with the first healthy
 // provider and, when that provider fails as busy, rate-limited, timed out or
 // with a provider error before any SQL was sent, starts the whole question
-// again on the next one, after a switching status event. It never switches
-// in the middle of a conversation (tool-call formats and thought signatures
-// belong to one provider), and never once SQL was sent.
+// again on the next one, after a switching status event that names the
+// reason. It never switches in the middle of a conversation (tool-call
+// formats and thought signatures belong to one provider), and never once SQL
+// was sent. At most MaxAttempts providers are tried per question.
 //
-// Time: Timeout is one deadline over the whole chain. An attempt that another
-// provider could follow gets half of the time left; the last possible attempt
-// gets all of it. Busy and rate-limited providers usually fail within seconds
-// (a 503 or 429 and a few short retries), which leaves most of the time to the
-// next one; a provider that hangs costs at most half of what is left.
+// Time: Timeout is one deadline over the whole chain, and each attempt may
+// use all that is left of it. Failing fast is the job of the links: in chain
+// mode each model call has its own short time limit and no retries (the next
+// provider is the retry), so a rate-limited or refusing provider fails in
+// well under a second and one that hangs costs one call's time limit. A
+// healthy but slow provider, whose agent needs several calls, can still use
+// the whole question's time. (The earlier rule, half of the time left per
+// attempt, cut such answers off and still let a hang cost half the budget.)
 //
-// Circuit breaker: a provider that failed busy or rate-limited is skipped for
-// Cooldown. When every provider is cooling down, the one whose cooldown ends
-// first is still tried. A success clears a provider's cooldown.
+// Circuit breaker: a provider that failed is skipped for a cooldown that
+// depends on why: an hour for a used-up quota, a refused key or an unknown
+// model (quota and key failures cool every link of the same profile, since
+// they belong to the account); ten minutes for a request too large or
+// refused; Cooldown when busy, rate-limited or slow. When every provider is
+// cooling down, the one whose cooldown ends first is still tried. A success
+// clears a provider's cooldown.
 //
 // The attempts' done events are merged into one, sent at the end: costs and
 // tokens are summed over all attempts (all were really spent), turns and tool
 // calls are the last attempt's, latency covers the whole chain, and provider
 // and model name the link that answered (or was tried last).
 type Chain struct {
-	links    []ChainLink
-	timeout  time.Duration
-	cooldown time.Duration
-	now      func() time.Time
+	links       []ChainLink
+	timeout     time.Duration
+	cooldown    time.Duration
+	maxAttempts int
+	now         func() time.Time
 
 	mu    sync.Mutex
 	until []time.Time // per link: skipped while now is before this
@@ -91,12 +146,16 @@ func NewChain(cfg ChainConfig) (*Chain, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.MaxAttempts <= 0 {
+		cfg.MaxAttempts = DefaultMaxAttempts
+	}
 	return &Chain{
-		links:    links,
-		timeout:  cfg.Timeout,
-		cooldown: cfg.Cooldown,
-		now:      cfg.Now,
-		until:    make([]time.Time, len(cfg.Links)),
+		links:       links,
+		timeout:     cfg.Timeout,
+		cooldown:    cfg.Cooldown,
+		maxAttempts: cfg.MaxAttempts,
+		now:         cfg.Now,
+		until:       make([]time.Time, len(cfg.Links)),
 	}, nil
 }
 
@@ -126,11 +185,44 @@ func (c *Chain) next(tried []bool) (int, bool) {
 	return soonest, true
 }
 
-// cool starts link i's cooldown; heal ends it.
-func (c *Chain) cool(i int) {
+// cooldownFor is how long a link that failed with kind and reason is
+// skipped (0: not at all), and whether every link of its profile is.
+func (c *Chain) cooldownFor(kind ErrorKind, reason string) (time.Duration, bool) {
+	switch reason {
+	case reasonQuota, reasonAuth:
+		return LongCooldown, true
+	case reasonNotFound:
+		return LongCooldown, false
+	case reasonTooLarge, reasonBadRequest:
+		return RequestCooldown, false
+	case reasonTimeout, reasonRateLimited, reasonBusy:
+		return c.cooldown, false
+	}
+	if kind == KindBusy || kind == KindLimit {
+		return c.cooldown, false
+	}
+	return 0, false
+}
+
+// cool starts link i's cooldown after a failure (and, when shared, that of
+// every link of the same profile; a running cooldown is never shortened).
+func (c *Chain) cool(i int, kind ErrorKind, reason string) {
+	d, shared := c.cooldownFor(kind, reason)
+	if d <= 0 {
+		return
+	}
+	until := c.now().Add(d)
 	c.mu.Lock()
-	c.until[i] = c.now().Add(c.cooldown)
-	c.mu.Unlock()
+	defer c.mu.Unlock()
+	c.until[i] = until
+	if !shared {
+		return
+	}
+	for j, l := range c.links {
+		if l.Name == c.links[i].Name && c.until[j].Before(until) {
+			c.until[j] = until
+		}
+	}
 }
 
 func (c *Chain) heal(i int) {
@@ -180,10 +272,7 @@ func (c *Chain) Ask(ctx context.Context, question string, emit func(Event)) erro
 			emit(e)
 		}
 
-		_, more := c.next(tried)
-		actx, acancel := attemptContext(qctx, more)
-		err := link.Asker.Ask(actx, question, tap)
-		acancel()
+		err := link.Asker.Ask(qctx, question, tap)
 
 		mu.Lock()
 		d, sent := done, sqlSent
@@ -206,13 +295,12 @@ func (c *Chain) Ask(ctx context.Context, question string, emit func(Event)) erro
 			break
 		}
 		kind, failover := failoverKind(err, qctx)
-		if kind == KindBusy || kind == KindLimit {
-			c.cool(i)
-		}
+		reason := providerReason(err)
+		c.cool(i, kind, reason)
 		if !failover || sent {
 			allFailover = false
 		}
-		if !failover || sent || ctx.Err() != nil || qctx.Err() != nil {
+		if !failover || sent || ctx.Err() != nil || qctx.Err() != nil || attempts >= c.maxAttempts {
 			break
 		}
 		ni, nok := c.next(tried)
@@ -222,7 +310,7 @@ func (c *Chain) Ask(ctx context.Context, question string, emit func(Event)) erro
 		nl := c.links[ni]
 		emit(Event{Type: EventStatus, Data: StatusData{
 			Kind:    StatusSwitching,
-			Message: fmt.Sprintf("%s %s; trying %s (%s)…", link.Label, failReason(kind), nl.Label, nl.Model),
+			Message: fmt.Sprintf("%s: %s; trying %s (%s)…", link.Label, failReason(kind, reason), nl.Label, shortModel(nl.Model)),
 		}})
 		i, ok = ni, true
 	}
@@ -237,23 +325,9 @@ func (c *Chain) Ask(ctx context.Context, question string, emit func(Event)) erro
 	return runErr
 }
 
-// attemptContext bounds one attempt: half of the time left when another
-// provider could follow, else all of it.
-func attemptContext(qctx context.Context, more bool) (context.Context, context.CancelFunc) {
-	deadline, ok := qctx.Deadline()
-	if !ok || !more {
-		return context.WithCancel(qctx)
-	}
-	left := time.Until(deadline)
-	if left <= 0 {
-		return context.WithCancel(qctx)
-	}
-	return context.WithTimeout(qctx, left/2)
-}
-
 // failoverKind returns err's kind and whether another provider may take the
-// question: busy, rate limits, provider errors, and an attempt that ran out
-// of its share of time while the question still has time.
+// question: busy, rate limits, provider errors, and an attempt that timed
+// out while the question still has time.
 func failoverKind(err error, qctx context.Context) (ErrorKind, bool) {
 	var ae *AskError
 	if errors.As(err, &ae) {
@@ -274,15 +348,47 @@ func failoverKind(err error, qctx context.Context) (ErrorKind, bool) {
 	return KindProvider, true // a raw error is shown as a provider error
 }
 
-// failReason says what went wrong, after the provider's label.
-func failReason(kind ErrorKind) string {
+// failReason says briefly what went wrong, after the provider's label. It is
+// built from the error's kind and reason code only, never from the provider's
+// reply.
+func failReason(kind ErrorKind, reason string) string {
+	switch reason {
+	case reasonQuota:
+		return "daily quota used"
+	case reasonAuth:
+		return "API key refused"
+	case reasonNotFound:
+		return "model not available"
+	case reasonTooLarge:
+		return "request too large"
+	case reasonBadRequest:
+		return "request refused"
+	case reasonTimeout:
+		return "no answer in time"
+	case reasonRateLimited:
+		return "rate-limited"
+	case reasonBusy:
+		return "busy"
+	}
 	switch kind {
 	case KindBusy:
-		return "is busy"
+		return "busy"
 	case KindLimit:
-		return "is rate-limited"
+		return "rate-limited"
 	case KindTimeout:
-		return "did not answer in time"
+		return "no answer in time"
 	}
 	return "failed"
+}
+
+// shortModel is a model id without its vendor path and variant tag:
+// "google/gemma-4-31b-it:free" becomes "gemma-4-31b-it".
+func shortModel(model string) string {
+	if i := strings.LastIndexByte(model, '/'); i >= 0 && i < len(model)-1 {
+		model = model[i+1:]
+	}
+	if i := strings.IndexByte(model, ':'); i > 0 {
+		model = model[:i]
+	}
+	return model
 }

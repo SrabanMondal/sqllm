@@ -41,13 +41,27 @@ type serveOptions struct {
 	Record           string
 	FallbackReplay   string
 	QuestionTimeout  time.Duration
-	// Profiles is an ordered, comma-separated provider chain (--profiles).
+	// Profiles is an ordered, comma-separated provider chain (--profiles);
+	// an entry may be name@model.
 	Profiles         string
 	ProviderCooldown time.Duration
+	// CallTimeout bounds each model call (--call-timeout). In chain mode it
+	// always applies; with one profile only when CallTimeoutSet.
+	CallTimeout    time.Duration
+	CallTimeoutSet bool
+	// ChainRetries is the retries per provider in chain mode.
+	ChainRetries int
+	// MaxAttempts caps the providers tried per question in chain mode.
+	MaxAttempts int
 }
 
-// DefaultQuestionTimeout is the hard deadline of one served question.
-const DefaultQuestionTimeout = 120 * time.Second
+// Defaults of serve's time and attempt flags.
+const (
+	// DefaultQuestionTimeout is the hard deadline of one served question.
+	DefaultQuestionTimeout = 120 * time.Second
+	// DefaultCallTimeout bounds one model call in chain mode.
+	DefaultCallTimeout = 20 * time.Second
+)
 
 func newServeCommand() *cobra.Command {
 	var opts serveOptions
@@ -72,16 +86,29 @@ Each question has a hard deadline (--question-timeout). A provider that keeps
 failing (HTTP 429/5xx, timeouts) stops the question early with a "busy" error.
 
 --profiles a,b,c (instead of --profile) is an ordered chain of model
-providers. All must use the same database and the same embedding model and
-endpoint. A question goes to the first healthy provider; when it fails as
-busy, rate-limited, timed out or with a provider error before any SQL was
-sent, the whole question starts again on the next one. A busy or
-rate-limited provider is skipped for --provider-cooldown. The question
-deadline covers the whole chain: an attempt that another provider could
-follow gets half of the time left, the last one all of it. --fallback-replay
-stays the last resort.`,
+providers. An entry may be name@model, which uses that model instead of the
+profile's models.sql (split at the first @, so model ids may hold ':' and
+'/'); one profile may appear many times with different models. A profile's
+pricing block may hold "*", the price of any model used with it. All entries
+must use the same database and the same embedding model and endpoint.
+
+A question goes to the first healthy entry; when it fails as busy,
+rate-limited, slow or refused before any SQL was sent, the whole question
+starts again on the next one, at most --max-attempts entries per question.
+In chain mode each model call has --call-timeout and --chain-retries retries
+(default 0: the next entry is the retry), and a provider that refuses a
+request no retry can fix (HTTP 413, 401/403, 400/404, a used-up quota) is
+left at once. A failed entry is skipped for a while: 1h for a used-up quota
+or refused key (every entry of that profile), 1h for an unknown model, 10m
+for a request too large or refused, else --provider-cooldown.
+--question-timeout covers the whole chain. --fallback-replay stays the last
+resort.
+
+With one profile, a busy provider is retried 4 times with backoff, and calls
+have no time limit unless --call-timeout is given.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			opts.CallTimeoutSet = cmd.Flags().Changed("call-timeout")
 			return runServe(cmd.Context(), opts)
 		},
 	}
@@ -101,8 +128,11 @@ stays the last resort.`,
 	f.StringVar(&opts.Record, "record", "", "Add each answered question and its events to this replay file")
 	f.StringVar(&opts.FallbackReplay, "fallback-replay", "", "Replay file whose recorded answers stand in when the live model is busy or a budget or limit refuses a question")
 	f.DurationVar(&opts.QuestionTimeout, "question-timeout", DefaultQuestionTimeout, "Hard deadline for one question (routing, agent, repair and execution), over all providers")
-	f.StringVar(&opts.Profiles, "profiles", "", "Ordered provider chain, comma-separated profile names (instead of --profile)")
-	f.DurationVar(&opts.ProviderCooldown, "provider-cooldown", server.DefaultProviderCooldown, "How long --profiles skips a provider after it was busy or rate-limited")
+	f.StringVar(&opts.Profiles, "profiles", "", "Ordered provider chain, comma-separated entries name or name@model (instead of --profile)")
+	f.DurationVar(&opts.ProviderCooldown, "provider-cooldown", server.DefaultProviderCooldown, "How long --profiles skips a provider after it was busy, rate-limited or slow")
+	f.DurationVar(&opts.CallTimeout, "call-timeout", DefaultCallTimeout, "Time limit of one model call; with --profiles a call past it moves to the next entry (single profile: only when set)")
+	f.IntVar(&opts.ChainRetries, "chain-retries", 0, "Retries of a busy provider in --profiles mode before moving on")
+	f.IntVar(&opts.MaxAttempts, "max-attempts", server.DefaultMaxAttempts, "Most --profiles entries tried for one question")
 	return cmd
 }
 
@@ -132,6 +162,10 @@ func runServe(ctx context.Context, opts serveOptions) error {
 	if opts.ProviderCooldown < 0 {
 		return errors.New("--provider-cooldown cannot be negative")
 	}
+	if opts.CallTimeout < 0 || opts.ChainRetries < 0 || opts.MaxAttempts < 0 {
+		return errors.New("--call-timeout, --chain-retries and --max-attempts cannot be negative")
+	}
+	policy := serveCallPolicy(opts, len(chainNames) > 0)
 	var fallback *server.Replay
 	if strings.TrimSpace(opts.FallbackReplay) != "" {
 		if fallback, err = server.LoadReplay(opts.FallbackReplay); err != nil {
@@ -200,6 +234,7 @@ func runServe(ctx context.Context, opts serveOptions) error {
 			log:     pipeLog,
 			clients: liveClients(httpClient, pipeLog),
 			timeout: opts.QuestionTimeout,
+			policy:  policy,
 		}
 	}
 	var asker server.Asker = askers[0]
@@ -209,7 +244,7 @@ func runServe(ctx context.Context, opts serveOptions) error {
 			chainLinks[i] = server.ChainLink{Name: l.name, Model: l.rt.Models.SQL, Label: providerLabel(l.rt), Asker: askers[i]}
 		}
 		if asker, err = server.NewChain(server.ChainConfig{
-			Links: chainLinks, Timeout: opts.QuestionTimeout, Cooldown: opts.ProviderCooldown,
+			Links: chainLinks, Timeout: opts.QuestionTimeout, Cooldown: opts.ProviderCooldown, MaxAttempts: opts.MaxAttempts,
 		}); err != nil {
 			return err
 		}
@@ -255,33 +290,76 @@ func runServe(ctx context.Context, opts serveOptions) error {
 	spent, capUSD := ledger.Status()
 	return listenAndServe(ctx, opts.Addr, srv.Handler(), log, "database", info.info.Database, "tables", info.info.Tables,
 		"model", rt.Models.SQL, "privacy", rt.Privacy, "spent_today_usd", spent, "daily_cap_usd", capUSD, "record", opts.Record,
-		"fallback_replay", opts.FallbackReplay, "question_timeout", opts.QuestionTimeout, "profiles", linkNames(links))
+		"fallback_replay", opts.FallbackReplay, "question_timeout", opts.QuestionTimeout, "profiles", linkNames(links),
+		"call_policy", describePolicy(policy))
 }
 
-// serveLink is one resolved profile of the served provider chain.
+// serveCallPolicy is the call policy of served questions: in chain mode
+// --chain-retries and --call-timeout; with one profile the default retries,
+// and --call-timeout only when it was given (nil: the llm defaults).
+func serveCallPolicy(opts serveOptions, chain bool) *llm.CallPolicy {
+	if chain {
+		return &llm.CallPolicy{Retries: opts.ChainRetries, CallTimeout: opts.CallTimeout}
+	}
+	if opts.CallTimeoutSet && opts.CallTimeout > 0 {
+		return &llm.CallPolicy{Retries: llm.DefaultRetries, CallTimeout: opts.CallTimeout}
+	}
+	return nil
+}
+
+func describePolicy(p *llm.CallPolicy) string {
+	if p == nil {
+		return "default"
+	}
+	return fmt.Sprintf("retries=%d call_timeout=%s", p.Retries, p.CallTimeout)
+}
+
+// serveLink is one resolved entry of the served provider chain.
 type serveLink struct {
 	name string
 	rt   *runtimecfg.Runtime
 }
 
-// parseProfileList splits --profiles: comma-separated, trimmed, no blanks,
-// no repeats.
-func parseProfileList(s string) ([]string, error) {
+// profileEntry is one --profiles entry: a profile name and, from
+// "name@model", the model that replaces the profile's chat model.
+type profileEntry struct {
+	name, model string
+}
+
+func (e profileEntry) String() string {
+	if e.model == "" {
+		return e.name
+	}
+	return e.name + "@" + e.model
+}
+
+// parseProfileList splits --profiles: comma-separated entries, trimmed, no
+// blanks, no repeats. An entry is a profile name or name@model, split at the
+// first @ (model ids may hold ':', '/' and '@'). One profile may appear many
+// times with different models.
+func parseProfileList(s string) ([]profileEntry, error) {
 	if strings.TrimSpace(s) == "" {
 		return nil, nil
 	}
-	var out []string
-	seen := map[string]bool{}
-	for _, n := range strings.Split(s, ",") {
-		n = strings.TrimSpace(n)
-		if n == "" {
+	var out []profileEntry
+	seen := map[profileEntry]bool{}
+	for _, raw := range strings.Split(s, ",") {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
 			continue
 		}
-		if seen[n] {
-			return nil, fmt.Errorf("--profiles names %q twice", n)
+		e := profileEntry{name: raw}
+		if name, model, ok := strings.Cut(raw, "@"); ok {
+			e = profileEntry{name: strings.TrimSpace(name), model: strings.TrimSpace(model)}
+			if e.name == "" || e.model == "" {
+				return nil, fmt.Errorf("--profiles entry %q: write name@model, with both parts", raw)
+			}
 		}
-		seen[n] = true
-		out = append(out, n)
+		if seen[e] {
+			return nil, fmt.Errorf("--profiles names %q twice", e)
+		}
+		seen[e] = true
+		out = append(out, e)
 	}
 	if len(out) == 0 {
 		return nil, errors.New("--profiles names no profile")
@@ -290,8 +368,9 @@ func parseProfileList(s string) ([]string, error) {
 }
 
 // loadServeLinks loads and resolves the chain's profiles; with no chain, the
-// --profile one or the active one.
-func loadServeLinks(profile string, chain []string) ([]serveLink, error) {
+// --profile one or the active one. A name@model entry gets its profile's
+// runtime with that model (and the profile's wildcard price for it).
+func loadServeLinks(profile string, chain []profileEntry) ([]serveLink, error) {
 	load := func(name string) (serveLink, error) {
 		var p *config.Profile
 		var err error
@@ -320,10 +399,18 @@ func loadServeLinks(profile string, chain []string) ([]serveLink, error) {
 		return []serveLink{l}, nil
 	}
 	links := make([]serveLink, 0, len(chain))
-	for _, n := range chain {
-		l, err := load(n)
-		if err != nil {
-			return nil, err
+	loaded := map[string]serveLink{}
+	for _, e := range chain {
+		l, ok := loaded[e.name]
+		if !ok {
+			var err error
+			if l, err = load(e.name); err != nil {
+				return nil, err
+			}
+			loaded[e.name] = l
+		}
+		if e.model != "" {
+			l = serveLink{name: l.name, rt: l.rt.WithChatModel(e.model)}
 		}
 		links = append(links, l)
 	}
@@ -366,7 +453,7 @@ func checkServeLinks(links []serveLink, dailyBudgetUSD float64) error {
 func linkNames(links []serveLink) string {
 	names := make([]string, len(links))
 	for i, l := range links {
-		names[i] = l.name
+		names[i] = l.name + "@" + l.rt.Models.SQL
 	}
 	return strings.Join(names, ",")
 }
@@ -575,6 +662,9 @@ type pipelineAsker struct {
 	clients func(*runtimecfg.Runtime) (askClients, error)
 	// timeout is the hard deadline of one question (0: none).
 	timeout time.Duration
+	// policy, when set, is the retries and per-call time limit of the
+	// question's model calls, passed in its context (nil: llm defaults).
+	policy *llm.CallPolicy
 }
 
 func (a *pipelineAsker) Ask(ctx context.Context, question string, emit func(server.Event)) error {
@@ -591,6 +681,9 @@ func (a *pipelineAsker) Ask(ctx context.Context, question string, emit func(serv
 	defer cancel()
 	retries := &retryStatus{emit: emit, minGap: retryStatusGap}
 	qctx = llm.WithRetryObserver(qctx, retries.observe)
+	if a.policy != nil {
+		qctx = llm.WithCallPolicy(qctx, *a.policy)
+	}
 
 	doneSent := false
 	sendDone := func() {
@@ -715,9 +808,22 @@ func humanDuration(d time.Duration) string {
 	return fmt.Sprintf("%d seconds", int(d.Round(time.Second)/time.Second))
 }
 
+// QuotaMessage is the busy error of a provider whose quota is used up.
+const QuotaMessage = "The model provider's free quota is used up for now. Try again later, or pick a recorded example."
+
 // classifyAskError maps a pipeline error to an error kind with a message
 // that is safe to show.
 func classifyAskError(err error) error {
+	var u *llm.UnavailableError
+	if errors.As(err, &u) {
+		switch u.Reason {
+		case llm.UnavailableQuota:
+			return server.NewError(server.KindBusy, QuotaMessage, err)
+		case llm.UnavailableTooLarge:
+			return server.NewError(server.KindProvider, "The question needs a larger request than the model provider accepts right now. Try a simpler question.", err)
+		}
+		return server.NewError(server.KindProvider, "The model provider refused the request. Please try again later.", err)
+	}
 	if llm.IsBusy(err) {
 		return server.NewError(server.KindBusy, server.BusyMessage, err)
 	}
