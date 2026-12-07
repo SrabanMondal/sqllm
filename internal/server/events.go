@@ -15,7 +15,26 @@ const (
 	EventPresent = "present"
 	EventDone    = "done"
 	EventError   = "error"
+	// EventStatus is a note about the run itself, not a step of the agent:
+	// the model is being retried, or a recorded answer stands in.
+	EventStatus = "status"
 )
+
+// Status kinds.
+const (
+	// StatusRetrying: the model provider failed for a passing reason and the
+	// call is being retried.
+	StatusRetrying = "retrying"
+	// StatusFallback: the live model cannot answer, so a recorded answer
+	// follows.
+	StatusFallback = "fallback"
+)
+
+// StatusData is a status event's payload; Message is safe to show.
+type StatusData struct {
+	Message string `json:"message"`
+	Kind    string `json:"kind"`
+}
 
 // Event is one step sent to the client: Type is the SSE event name and Data
 // is marshalled as the JSON "data:" line.
@@ -73,7 +92,15 @@ const (
 	KindProvider   ErrorKind = "provider"
 	KindQuery      ErrorKind = "query"
 	KindBadRequest ErrorKind = "bad_request"
+	// KindBusy: the model provider keeps failing for a passing reason (high
+	// demand, rate limits, timeouts).
+	KindBusy ErrorKind = "busy"
+	// KindTimeout: the question ran past its deadline for another reason.
+	KindTimeout ErrorKind = "timeout"
 )
+
+// BusyMessage is the message of a busy error.
+const BusyMessage = "The model is busy right now (high demand at the provider). Try again in a minute, or pick a recorded example."
 
 // ErrorData is an error event's payload; Message is safe to show.
 type ErrorData struct {

@@ -306,6 +306,15 @@ button { font: inherit; }
 
 .step.is-pending .step-summary { color: var(--muted); }
 
+/* Notes about the run (retries, a recorded answer): muted, no number. */
+.step.is-status .step-summary { color: var(--muted); font-style: italic; }
+
+.tag-recorded {
+  padding: 0 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
 /* Error */
 
 .error {
@@ -315,6 +324,7 @@ button { font: inherit; }
   background: var(--error-bg);
   color: var(--text);
 }
+.error-title { display: block; font-weight: 600; }
 
 /* SQL */
 

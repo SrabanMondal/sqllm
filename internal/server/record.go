@@ -17,7 +17,8 @@ import (
 // Recorder is an Asker that wraps another one and writes each answered
 // question, with its events and their real delays, to a replay file (see
 // ReplayFile). A question asked again replaces its earlier recording. Runs
-// that fail or are canceled are not recorded. The file is rewritten
+// that fail or are canceled are not recorded, nor runs answered from a
+// recording (a fallback status); status events are passed on, not recorded. The file is rewritten
 // atomically after each answer, with info taken fresh from Info.
 type Recorder struct {
 	inner Asker
@@ -58,9 +59,20 @@ func NewRecorder(inner Asker, info InfoProvider, path string, log *slog.Logger) 
 func (r *Recorder) Ask(ctx context.Context, question string, emit func(Event)) error {
 	var mu sync.Mutex
 	var events []ReplayEvent
+	fallback := false
 	last := r.now()
 	tap := func(e Event) {
 		emit(e)
+		if e.Type == EventStatus {
+			// Retry notes are not part of the answer; a fallback means
+			// the answer is itself a recording.
+			if sd, ok := e.Data.(StatusData); ok && sd.Kind == StatusFallback {
+				mu.Lock()
+				fallback = true
+				mu.Unlock()
+			}
+			return
+		}
 		data, err := json.Marshal(e.Data)
 		if err != nil {
 			return
@@ -77,7 +89,11 @@ func (r *Recorder) Ask(ctx context.Context, question string, emit func(Event)) e
 	}
 	mu.Lock()
 	answer := ReplayAnswer{Question: strings.TrimSpace(question), Events: events}
+	skip := fallback
 	mu.Unlock()
+	if skip {
+		return nil
+	}
 	if werr := r.add(answer); werr != nil {
 		r.log.Error("record write failed", "error", werr)
 	}
