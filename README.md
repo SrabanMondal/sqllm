@@ -23,13 +23,38 @@ flat cost per question.
 
 ## Results
 
-Model: Claude Haiku 5.5. The same 60 questions from BIRD Mini-Dev (SQLite) in every
-run, sampled with seed 42 and stratified by database, with BIRD's evidence hints.
+Model: Claude Haiku 5.5. Benchmark: BIRD Mini-Dev (SQLite), with BIRD's evidence hints.
 Score: BIRD's execution accuracy (the predicted query must return the same set of rows
 as the gold query).
 
 L0 is the original BIRD databases (3 to 13 tables each). L3 is the same databases
 padded to about 1,000 tables each (see [How the benchmark is built](#how-the-benchmark-is-built)).
+
+### All 500 questions
+
+| Level | sqllm agent | Cost per question | Time per question |
+|---|---|---|---|
+| L0, original BIRD Mini-Dev | **72.8%** (364/500) | $0.0017 | 5.9 s |
+| L3, ~1,000 tables | **76.2%** (381/500) | $0.0025 | 6.8 s |
+
+- **Accuracy holds at ~1,000 tables.** L3 is not lower than L0. The 3.4-point difference
+  is within noise (paired test, p ≈ 0.06), so read it as "holds", not "improves".
+- **Against the leaderboard:** the [BIRD Mini-Dev leaderboard](https://bird-bench.github.io/)
+  lists Claude Haiku 5.5 at 59.6% on SQLite. sqllm's agent reaches 72.8% with the same
+  model on the same 500 questions (the current Oct 2026 set). The leaderboard entry does
+  not state its method or whether evidence hints were used, so treat the gap as
+  indicative. The top entries are Claude Opus 5.5-based systems at about 93%.
+- **Cost against sending the whole schema:** on small schemas the agent costs a little
+  more (about $0.25–0.55 extra per 500 questions) for about 9 points more accuracy. At
+  ~1,000 tables it is 18 to 37 times cheaper than sending the whole schema (batch or
+  normal API) and about 23 points more accurate.
+
+Full numbers, per-database results and the cost breakdown are in the
+[record](records/2026-12-08-full500-agent.md).
+
+### What each part adds (60-question sample)
+
+The same 60 questions (seed 42, stratified by database) for every approach:
 
 | Approach | L0 (3–13 tables) | L3 (~1,000 tables) | Cost per question at L3 |
 |---|---|---|---|
@@ -53,8 +78,9 @@ What the table shows:
 
 How sure these numbers are:
 
-- Each variant ran once on 60 questions. The standard error is about ±6 points, so
-  differences under about 10 points are not reliable on their own.
+- Each variant in this table ran once on 60 questions. The standard error is about ±6
+  points, so differences under about 10 points are not reliable on their own. The agent
+  rows were confirmed on all 500 questions (above).
 - The `full_schema` rows went out as Message Batches (half price). The other rows used
   the normal API.
 - The `routed` and `agent` rows used the `samples-unmasked` privacy mode, because BIRD is
@@ -71,6 +97,7 @@ of each run, are in [`records/`](records/README.md):
 - [2026-12-06: scaling curve before the changes](records/2026-12-06-scale-before-haiku.md)
 - [2026-12-07: column profiles and routed context](records/2026-12-07-phase1-profiles-routed.md)
 - [2026-12-07: agent with tools](records/2026-12-07-phase2-agent.md)
+- [2026-12-08: agent on all 500 questions](records/2026-12-08-full500-agent.md)
 
 ## How the benchmark is built
 
