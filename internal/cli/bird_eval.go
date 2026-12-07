@@ -57,6 +57,7 @@ type birdCaseResult struct {
 	CompletionTokens int64    `json:"completion_tokens"`
 	CostUSD          float64  `json:"cost_usd"`
 	Batched          bool     `json:"batched,omitempty"`
+	Checks           []string `json:"checks,omitempty"` // agent result checks that fired, then "changed"/"unchanged"
 	FinishedAt       string   `json:"finished_at"`
 }
 
@@ -96,6 +97,9 @@ func (o birdEvalOptions) variant(mode AskPipelineMode) string {
 		if o.Agent.MaxWall > 0 && o.Agent.MaxWall != DefaultAgentMaxWall {
 			parts = append(parts, "wall="+o.Agent.MaxWall.String())
 		}
+		if o.Agent.NoResultChecks {
+			parts = append(parts, "checks=off")
+		}
 	}
 	return strings.Join(parts, ",")
 }
@@ -133,6 +137,7 @@ type birdEvalOptions struct {
 func newBirdEvalCommand() *cobra.Command {
 	var opts birdEvalOptions
 	var modes string
+	var resultChecks bool
 
 	cmd := &cobra.Command{
 		Use:   "bird-eval",
@@ -158,6 +163,7 @@ excluded from accuracy instead of being counted as wrong answers.`,
 			if len(opts.Modes) == 0 {
 				return fmt.Errorf("no modes given")
 			}
+			opts.Agent.NoResultChecks = !resultChecks
 			return runBirdEval(opts)
 		},
 	}
@@ -188,6 +194,7 @@ excluded from accuracy instead of being counted as wrong answers.`,
 	cmd.Flags().IntVar(&opts.Agent.MaxTurns, "agent-max-turns", DefaultAgentMaxTurns, "agent mode: most model turns per question")
 	cmd.Flags().Float64Var(&opts.Agent.MaxCostUSD, "agent-budget-usd", DefaultAgentMaxCostUSD, "agent mode: cost budget per question in USD (the model is told to submit at 80%)")
 	cmd.Flags().DurationVar(&opts.Agent.MaxWall, "agent-timeout", DefaultAgentMaxWall, "agent mode: wall-time budget per question")
+	cmd.Flags().BoolVar(&resultChecks, "result-checks", true, "agent mode: check submit_sql results (empty, NULL group, all-NULL column) and ask the model to re-check, at most 2 rounds")
 	_ = cmd.MarkFlagRequired("questions")
 	_ = cmd.MarkFlagRequired("db-root")
 	return cmd
@@ -482,6 +489,7 @@ func runBirdEval(opts birdEvalOptions) error {
 					if result.IterationCount > 0 {
 						res.Iterations = result.IterationCount
 					}
+					res.Checks = result.ResultChecks
 				}
 
 				switch {

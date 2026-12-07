@@ -82,6 +82,8 @@ type AskPipelineResult struct {
 	// ContextTokens is the estimated size of the schema context sent (0 when
 	// the mode does not report it).
 	ContextTokens int
+	// ResultChecks is Generation.ResultChecks (agent mode).
+	ResultChecks []string
 }
 
 // AskIterationTrace captures one ask loop iteration for optional evaluation.
@@ -199,6 +201,7 @@ func RunAskPipeline(input AskPipelineInput) (*AskPipelineResult, error) {
 		DBType:          dbType,
 		RetrievedTables: gen.RetrievedTables,
 		ContextTokens:   gen.ContextTokens,
+		ResultChecks:    gen.ResultChecks,
 	}
 
 	if !input.EnableExecution {
