@@ -34,14 +34,17 @@ type OpenAICompatClient struct {
 }
 
 // openAIMessage is one chat message. Content is a pointer so an assistant
-// message that only calls tools sends "content": null.
+// message that only calls tools sends "content": null. Extra holds the
+// message's passthrough fields (see openAIPassthroughKeys).
 type openAIMessage struct {
 	Role       string           `json:"role"`
 	Content    *string          `json:"content"`
 	ToolCalls  []openAIToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string           `json:"tool_call_id,omitempty"`
+	Extra      json.RawMessage  `json:"-"`
 }
 
+// openAIToolCall is one tool call. Extra holds its passthrough fields.
 type openAIToolCall struct {
 	ID       string `json:"id"`
 	Type     string `json:"type"`
@@ -49,6 +52,107 @@ type openAIToolCall struct {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
 	} `json:"function"`
+	Extra json.RawMessage `json:"-"`
+}
+
+// openAIPassthroughKeys are fields of an assistant message or tool call that
+// sqllm does not model but must send back unchanged when the history is
+// replayed. Gemini's OpenAI-compatible endpoint puts thought signatures in
+// tool_calls[N].extra_content.google.thought_signature and rejects the next
+// turn (HTTP 400) when they are missing. This is an allowlist on purpose:
+// other servers return response-only fields (index, refusal, reasoning_content)
+// that some of them reject as input, so unknown fields are not echoed.
+var openAIPassthroughKeys = []string{"extra_content"}
+
+// pickPassthrough returns a JSON object holding only the passthrough fields
+// of the JSON object data, with their values byte-for-byte as received, or
+// nil when there are none.
+func pickPassthrough(data []byte) (json.RawMessage, error) {
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(data, &all); err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	for _, k := range openAIPassthroughKeys {
+		v, ok := all[k]
+		if !ok || bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+			continue
+		}
+		if buf.Len() == 0 {
+			buf.WriteByte('{')
+		} else {
+			buf.WriteByte(',')
+		}
+		key, _ := json.Marshal(k)
+		buf.Write(key)
+		buf.WriteByte(':')
+		buf.Write(v)
+	}
+	if buf.Len() == 0 {
+		return nil, nil
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
+}
+
+// withPassthrough appends the fields of the JSON object extra to the JSON
+// object base. With no extra, base is returned unchanged.
+func withPassthrough(base []byte, extra json.RawMessage) ([]byte, error) {
+	extra = bytes.TrimSpace(extra)
+	if len(extra) == 0 {
+		return base, nil
+	}
+	if extra[0] != '{' || extra[len(extra)-1] != '}' {
+		return nil, errors.New("passthrough fields must be a JSON object")
+	}
+	inner := bytes.TrimSpace(extra[1 : len(extra)-1])
+	if len(inner) == 0 {
+		return base, nil
+	}
+	out := make([]byte, 0, len(base)+len(inner)+1)
+	out = append(out, base[:len(base)-1]...)
+	out = append(out, ',')
+	out = append(out, inner...)
+	out = append(out, '}')
+	return out, nil
+}
+
+func (m openAIMessage) MarshalJSON() ([]byte, error) {
+	type plain openAIMessage
+	base, err := json.Marshal(plain(m))
+	if err != nil {
+		return nil, err
+	}
+	return withPassthrough(base, m.Extra)
+}
+
+func (m *openAIMessage) UnmarshalJSON(data []byte) error {
+	type plain openAIMessage
+	if err := json.Unmarshal(data, (*plain)(m)); err != nil {
+		return err
+	}
+	extra, err := pickPassthrough(data)
+	m.Extra = extra
+	return err
+}
+
+func (tc openAIToolCall) MarshalJSON() ([]byte, error) {
+	type plain openAIToolCall
+	base, err := json.Marshal(plain(tc))
+	if err != nil {
+		return nil, err
+	}
+	return withPassthrough(base, tc.Extra)
+}
+
+func (tc *openAIToolCall) UnmarshalJSON(data []byte) error {
+	type plain openAIToolCall
+	if err := json.Unmarshal(data, (*plain)(tc)); err != nil {
+		return err
+	}
+	extra, err := pickPassthrough(data)
+	tc.Extra = extra
+	return err
 }
 
 type openAIChatRequest struct {
@@ -193,7 +297,15 @@ func toOpenAIMessages(system string, msgs []Message) ([]openAIMessage, error) {
 			for _, b := range m.Content {
 				switch b.Type {
 				case BlockText:
-					texts = append(texts, b.Text)
+					// A text block's Raw is the assistant message's own
+					// passthrough fields; an empty text with Raw exists only
+					// to carry them.
+					if len(b.Raw) > 0 && msg.Extra == nil {
+						msg.Extra = b.Raw
+					}
+					if b.Text != "" || len(b.Raw) == 0 {
+						texts = append(texts, b.Text)
+					}
 				case BlockToolUse:
 					input := b.Input
 					if input == nil {
@@ -205,7 +317,7 @@ func toOpenAIMessages(system string, msgs []Message) ([]openAIMessage, error) {
 					}
 					// OpenAI sends arguments as a JSON-encoded string.
 					argsText, _ := json.Marshal(string(args))
-					tc := openAIToolCall{ID: b.ID, Type: "function"}
+					tc := openAIToolCall{ID: b.ID, Type: "function", Extra: b.Raw}
 					tc.Function.Name = b.Name
 					tc.Function.Arguments = argsText
 					msg.ToolCalls = append(msg.ToolCalls, tc)
@@ -283,16 +395,23 @@ func (c *OpenAICompatClient) Converse(ctx context.Context, req ConverseRequest) 
 		CacheReadTokens: cached,
 		OutputTokens:    parsed.Usage.CompletionTokens,
 	}
-	// Endpoint prices are unknown (router, local server): count tokens only.
-	meterOrDefault(c.Meter).AddUsage(usage)
+	// Priced from the built-in table or the profile's pricing; a model with
+	// no known price (router, local server) counts tokens at $0.
+	meterOrDefault(c.Meter).Record(resolvedModel, usage, false)
 	log.Info("token usage", "prompt_tokens", parsed.Usage.PromptTokens, "cached_tokens", cached, "completion_tokens", parsed.Usage.CompletionTokens)
 
 	choice := parsed.Choices[0]
 	out := &ConverseResponse{StopReason: openAIStopReason(choice.FinishReason), Usage: usage}
+	text := ""
 	if choice.Message.Content != nil {
-		if text := strings.TrimSpace(*choice.Message.Content); text != "" {
-			out.Content = append(out.Content, TextBlock(text))
-		}
+		text = strings.TrimSpace(*choice.Message.Content)
+	}
+	if text != "" || len(choice.Message.Extra) > 0 {
+		// The message's passthrough fields ride on its text block (an empty
+		// one when the message has no text).
+		b := TextBlock(text)
+		b.Raw = choice.Message.Extra
+		out.Content = append(out.Content, b)
 	}
 	for i, tc := range choice.Message.ToolCalls {
 		if tc.Function.Name == "" {
@@ -306,7 +425,9 @@ func (c *OpenAICompatClient) Converse(ctx context.Context, req ConverseRequest) 
 		if id == "" {
 			id = fmt.Sprintf("call_%d", i) // some local servers omit ids
 		}
-		out.Content = append(out.Content, ToolUseBlock(id, tc.Function.Name, args))
+		b := ToolUseBlock(id, tc.Function.Name, args)
+		b.Raw = tc.Extra // e.g. Gemini's thought signature; sent back unchanged
+		out.Content = append(out.Content, b)
 	}
 	if len(choice.Message.ToolCalls) > 0 && out.StopReason == StopEndTurn {
 		out.StopReason = StopToolUse // some servers report "stop" with tool calls

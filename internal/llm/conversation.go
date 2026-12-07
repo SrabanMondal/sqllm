@@ -44,6 +44,11 @@ const (
 //   - tool_use (assistant): ID, Name, Input
 //   - tool_result (user): ToolUseID, Content, IsError
 //   - thinking (assistant): Raw
+//
+// Raw on an assistant text or tool_use block holds provider fields that
+// sqllm does not model (OpenAI-compatible: the message's or tool call's
+// extra_content, where Gemini keeps thought signatures). Keep it with the
+// block; providers that do not know it ignore it.
 type ContentBlock struct {
 	Type BlockType
 
@@ -57,8 +62,9 @@ type ContentBlock struct {
 	Content   string
 	IsError   bool
 
-	// Raw is the provider's own JSON for an opaque block (thinking): sent
-	// back unchanged so signatures stay valid. Do not inspect or modify it.
+	// Raw is the provider's own JSON for an opaque block (thinking), or the
+	// unmodeled fields of a text or tool_use block: sent back unchanged so
+	// signatures stay valid. Do not inspect or modify it.
 	Raw json.RawMessage
 }
 
