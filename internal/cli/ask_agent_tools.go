@@ -37,7 +37,12 @@ const (
 )
 
 // agentTools returns the provider-neutral definitions of the agent's tools.
-func agentTools() []llm.ToolDefinition {
+// resultChecks adds a line about result checks to submit_sql.
+func agentTools(resultChecks bool) []llm.ToolDefinition {
+	submitDesc := "Submit the final SQL query that answers the question. It is run read-only; if it fails you get the error and can submit a corrected query. This is the only way to give your answer."
+	if resultChecks {
+		submitDesc = "Submit the final SQL query that answers the question. It is run read-only; if it fails you get the error and can submit a corrected query. A suspicious result (no rows, a NULL group, an all-NULL column) may come back for a re-check: fix the query, or submit the same query again if the result is correct. This is the only way to give your answer."
+	}
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	obj := func(props map[string]any, required ...string) map[string]any {
 		return map[string]any{"type": "object", "properties": props, "required": required}
@@ -63,7 +68,7 @@ func agentTools() []llm.ToolDefinition {
 			"Run one read-only SELECT (or WITH ... SELECT) query and see its result: column names, row count and the first 20 rows. Use it to check a join, a filter or an intermediate result.",
 			obj(map[string]any{"sql": str("One read-only SQL query")}, "sql")),
 		fn(toolSubmitSQL,
-			"Submit the final SQL query that answers the question. It is run read-only; if it fails you get the error and can submit a corrected query. This is the only way to give your answer.",
+			submitDesc,
 			obj(map[string]any{"sql": str("The final SQL query")}, "sql")),
 	}
 }
@@ -82,6 +87,12 @@ type agentEnv struct {
 	inContext   map[string]bool // lower-cased names in the initial context
 	described   map[string]bool // lower-cased names shown by describe_table
 	maskedNames map[string]bool // lower-cased column names masked in any profile
+
+	// checks is nil when result checks are off (AgentBudget.NoResultChecks);
+	// checksOn is cleared by the loop once the budget nudge or finish is in
+	// force, so submissions are then accepted without checks.
+	checks   *resultChecks
+	checksOn bool
 }
 
 func newAgentEnv(input AskPipelineInput, tables []db.TableSchema, initial []string, log *slog.Logger) *agentEnv {
@@ -97,6 +108,10 @@ func newAgentEnv(input AskPipelineInput, tables []db.TableSchema, initial []stri
 		inContext:   map[string]bool{},
 		described:   map[string]bool{},
 		maskedNames: map[string]bool{},
+		checksOn:    true,
+	}
+	if !input.Agent.NoResultChecks {
+		e.checks = newResultChecks()
 	}
 	for i, t := range tables {
 		e.byName[strings.ToLower(strings.TrimSpace(t.TableName))] = i
@@ -598,6 +613,9 @@ func (e *agentEnv) submitSQL(query string) toolOutcome {
 	}
 	defer rows.Close()
 	cols, err := rows.Columns()
+	if err == nil && e.checking() {
+		return e.checkSubmission(query, rows, cols)
+	}
 	if err == nil {
 		// Read one row so errors raised during execution surface here.
 		if rows.Next() {
@@ -611,4 +629,30 @@ func (e *agentEnv) submitSQL(query string) toolOutcome {
 		return toolError("the query failed: %v. Fix it and call submit_sql again.", err)
 	}
 	return toolOutcome{Content: "accepted", FinalSQL: query, Summary: "accepted"}
+}
+
+// checkSubmission reads up to agentCheckRowCap rows of a submitted query and
+// runs the result checks. The same SQL submitted again after feedback is
+// accepted at once; so is a result that passes.
+func (e *agentEnv) checkSubmission(query string, rows *sql.Rows, cols []string) toolOutcome {
+	norm := normalizeSQLForCompare(query)
+	if e.checks.flagged[norm] {
+		return toolOutcome{Content: "accepted", FinalSQL: query, Summary: "accepted (confirmed after check)"}
+	}
+	stats, err := scanResultStats(rows, cols)
+	if err != nil {
+		return toolError("the query failed: %v. Fix it and call submit_sql again.", err)
+	}
+	stats.grouped = groupByRe.MatchString(query)
+	issues := stats.issues(e.privacy)
+	if len(issues) == 0 {
+		return toolOutcome{Content: "accepted", FinalSQL: query, Summary: "accepted"}
+	}
+	e.checks.rounds++
+	e.checks.flagged[norm] = true
+	e.checks.last = norm
+	for _, is := range issues {
+		e.checks.fired = append(e.checks.fired, is.name)
+	}
+	return checkFeedback(issues)
 }

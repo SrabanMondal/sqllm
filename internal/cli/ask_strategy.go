@@ -50,6 +50,9 @@ type Generation struct {
 	// (the agent mode fills them; 0 elsewhere).
 	CostUSD float64
 	Usage   llm.Usage
+	// ResultChecks lists the agent's submit_sql checks that fired, then
+	// "changed" or "unchanged" for the final SQL; nil when none fired.
+	ResultChecks []string
 }
 
 // Strategy is one way of turning a question into SQL. Each pipeline mode is

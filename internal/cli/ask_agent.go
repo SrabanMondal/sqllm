@@ -37,6 +37,10 @@ type AgentBudget struct {
 	MaxCostUSD float64
 	MaxWall    time.Duration
 	MaxTurns   int
+	// NoResultChecks turns off the result checks on submit_sql (empty
+	// result, NULL group, all-NULL column). The zero value keeps them on, so
+	// callers that do not set it get the default.
+	NoResultChecks bool
 }
 
 func (b AgentBudget) withDefaults() AgentBudget {
@@ -104,7 +108,7 @@ func (agentStrategy) Generate(input AskPipelineInput, model string, log *slog.Lo
 		env:    newAgentEnv(input, tables, rc.Tables, log),
 		routed: rc,
 		system: agentSystemPrompt(input.DBType),
-		tools:  agentTools(),
+		tools:  agentTools(!input.Agent.NoResultChecks),
 	}
 	return r.loop()
 }
@@ -180,6 +184,9 @@ func (r *agentRun) loop() (Generation, error) {
 
 		results := make([]llm.ContentBlock, 0, len(uses)+1)
 		final := ""
+		// Once the nudge is due or given, submissions are accepted without
+		// result checks, so the run always ends with an answer.
+		r.env.checksOn = !r.nudged && !r.nearBudget()
 		for _, u := range uses {
 			iter.ToolCalls = append(iter.ToolCalls, u.Name)
 			r.log.Info("agent tool call", "turn", r.turns, "tool", u.Name, "input", u.Input)
@@ -269,6 +276,7 @@ func (r *agentRun) nearBudget() bool {
 // is the last resort, left to the pipeline's repair step.
 func (r *agentRun) finish(pending *llm.Message, why string) (Generation, error) {
 	r.log.Info("agent stopping", "reason", why, "turns", r.turns, "cost_usd", r.costUSD)
+	r.env.checksOn = false // the final answer is taken as it is
 	if err := r.base.Err(); err != nil {
 		return Generation{}, fmt.Errorf("agent stopped: %w", err)
 	}
@@ -352,7 +360,7 @@ func (r *agentRun) retrievedTables() []string {
 
 func (r *agentRun) generation(sql string) Generation {
 	return Generation{SQL: sql, Iterations: r.turns, RetrievedTables: r.retrievedTables(), ContextTokens: r.routed.Tokens,
-		CostUSD: r.costUSD, Usage: r.usage}
+		CostUSD: r.costUSD, Usage: r.usage, ResultChecks: r.env.checks.record(sql)}
 }
 
 // emitTool reports one tool call to the pipeline's event hook.
