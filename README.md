@@ -214,6 +214,34 @@ openai:
   api_key_env: OPENROUTER_API_KEY  # empty: use SQLLM_API_KEY if set, else no key
 ```
 
+Gemini, through Google's OpenAI-compatible endpoint, for chat and embeddings. Thought
+signatures on tool calls are kept and sent back automatically. Gemini models are not in
+sqllm's built-in price table, so add a `pricing` block (USD per million tokens, keyed by
+model id) with current prices from https://aistudio.google.com/docs/pricing, or cost
+estimates and spend caps count them as $0. `cached_input_per_mtok` is optional and
+defaults to the input price. Switching the embedding model means the stored table
+embeddings must be made again.
+
+```yaml
+provider: openai
+openai:
+  base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+  api_key_env: MY_GEMINI_KEY       # the variable that holds your Gemini API key
+embedding:
+  provider: openai
+  base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+  api_key_env: MY_GEMINI_KEY
+models:
+  intent: gemini-4-hydrogen
+  sql: gemini-4-hydrogen
+  embedding: gemini-embedding-001
+pricing:
+  gemini-4-hydrogen:
+    input_per_mtok: <USD>          # fill in; the profile is rejected until you do
+    output_per_mtok: <USD>
+    cached_input_per_mtok: <USD>   # optional
+```
+
 For SQLite, use a file path as `database_url`, for example `file:shop.db`. With Ollama,
 pull the embedding model first: `ollama pull qwen3-embedding:0.6b`.
 

@@ -102,6 +102,9 @@ func toAnthropicMessages(msgs []Message) ([]anthropic.MessageParam, error) {
 		for _, b := range m.Content {
 			switch b.Type {
 			case BlockText:
+				if b.Text == "" && len(b.Raw) > 0 {
+					continue // only carries another provider's message fields
+				}
 				blocks = append(blocks, anthropic.NewTextBlock(b.Text))
 			case BlockToolUse:
 				input := b.Input
