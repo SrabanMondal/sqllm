@@ -12,6 +12,7 @@ import (
 
 	"github.com/SrabanMondal/text2sql/internal/bench"
 	"github.com/SrabanMondal/text2sql/internal/db"
+	"github.com/SrabanMondal/text2sql/internal/folder"
 	"github.com/SrabanMondal/text2sql/internal/llm"
 )
 
@@ -174,6 +175,28 @@ func prepareBirdStore(ds bench.Dataset, dbID, workDir string, embedder llm.Clien
 
 	log.Info("built BIRD metadata store", "db", dbID, "tables", len(schemas), "path", metaPath)
 	return store, cleanup, nil
+}
+
+// birdFolderPath is the schema folder of a cached store:
+// <workDir>/<dbID>-<hash>.folder next to <dbID>-<hash>.meta.db.
+func birdFolderPath(metaPath string) string {
+	return strings.TrimSuffix(metaPath, ".meta.db") + ".folder"
+}
+
+// prepareBirdFolder brings the schema folder next to a cached store up to
+// date with the store and returns its path. The compile has no LLM pass ($0):
+// it writes a missing folder, rewrites only what changed in a stale one, and
+// leaves a current one, LLM-written text included, as it is. A folder
+// compiled under another privacy mode is re-rendered under this one.
+func prepareBirdFolder(store folder.TableSource, metaPath, dbID, privacy string, log *slog.Logger) (string, error) {
+	dir := birdFolderPath(metaPath)
+	res, err := folder.Compile(context.Background(), store, &folder.DirFS{Root: dir}, folder.Options{Database: dbID, Privacy: privacy})
+	if err != nil {
+		return "", fmt.Errorf("compile schema folder of %s: %w", dbID, err)
+	}
+	log.Info("BIRD schema folder ready", "db", dbID, "path", dir, "written", res.Written, "unchanged", res.Unchanged,
+		"tables", res.Tables, "areas", res.Areas, "map_tokens", res.RootTokens)
+	return dir, nil
 }
 
 // ensureBirdProfiles adds or remakes the column profiles of a cached store

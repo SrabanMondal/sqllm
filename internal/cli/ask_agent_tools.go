@@ -37,8 +37,18 @@ const (
 )
 
 // agentTools returns the provider-neutral definitions of the agent's tools.
-// resultChecks adds a line about result checks to submit_sql.
-func agentTools(resultChecks bool) []llm.ToolDefinition {
+// resultChecks adds a line about result checks to submit_sql; withFolder adds
+// the folder tools and says when to prefer them. The list is fixed for a run.
+func agentTools(resultChecks, withFolder bool) []llm.ToolDefinition {
+	tools := agentBaseTools(resultChecks)
+	if withFolder {
+		folderToolDescriptions(tools)
+		tools = append(tools, agentFolderTools()...)
+	}
+	return tools
+}
+
+func agentBaseTools(resultChecks bool) []llm.ToolDefinition {
 	submitDesc := "Submit the final SQL query that answers the question. It is run read-only; if it fails you get the error and can submit a corrected query. This is the only way to give your answer."
 	if resultChecks {
 		submitDesc = "Submit the final SQL query that answers the question. It is run read-only; if it fails you get the error and can submit a corrected query. A suspicious result (no rows, a NULL group, an all-NULL column) may come back for a re-check: fix the query, or submit the same query again if the result is correct. This is the only way to give your answer."
@@ -93,6 +103,9 @@ type agentEnv struct {
 	// force, so submissions are then accepted without checks.
 	checks   *resultChecks
 	checksOn bool
+
+	// folder is the schema folder, or nil when it is off.
+	folder *agentFolder
 }
 
 func newAgentEnv(input AskPipelineInput, tables []db.TableSchema, initial []string, log *slog.Logger) *agentEnv {
@@ -171,7 +184,18 @@ func (e *agentEnv) run(b llm.ContentBlock) toolOutcome {
 	case toolSubmitSQL:
 		out = e.submitSQL(argString(b.Input, "sql"))
 	default:
-		out = toolError("unknown tool %q; available tools: search_tables, describe_table, sample_values, run_query, submit_sql", b.Name)
+		if e.folder != nil && isFolderTool(b.Name) {
+			out = e.runFolderTool(b)
+			if b.Name == toolRead || b.Name == toolGrep {
+				return out // these keep to their own caps (bytes; matches and line length)
+			}
+			break
+		}
+		names := "search_tables, describe_table, sample_values, run_query, submit_sql"
+		if e.folder != nil {
+			names += ", ls, read, grep, search"
+		}
+		out = toolError("unknown tool %q; available tools: %s", b.Name, names)
 	}
 	out.Content = clipRunes(out.Content, agentToolResultCap)
 	return out

@@ -27,6 +27,7 @@ func newAskCommand() *cobra.Command {
 	var runFlag bool
 	var modeFlag string
 	var profilesFlag bool
+	var folderFlag string
 
 	cmd := &cobra.Command{
 		Use:   "ask [question]",
@@ -89,6 +90,7 @@ func newAskCommand() *cobra.Command {
 				Mode:            mode,
 				RenderProfiles:  profilesFlag,
 				Privacy:         rt.Privacy,
+				Agent:           AgentBudget{Folder: folderFlag},
 			})
 			if err != nil {
 				return err
@@ -111,6 +113,7 @@ func newAskCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&runFlag, "run", false, "Execute generated SQL on a read-only connection to the configured database")
 	cmd.Flags().StringVar(&modeFlag, "mode", string(DefaultAskMode), "Generation mode: "+strings.Join(AskModeNames(), ", "))
 	cmd.Flags().BoolVar(&profilesFlag, "profiles", true, "Show column profiles from scan (values, ranges, NULL shares) in the schema context of agent, routed and full_schema")
+	cmd.Flags().StringVar(&folderFlag, "folder", "", "agent mode: schema folder made by 'sqllm compile' (its map in context, ls/read/grep/search tools)")
 
 	return cmd
 }
