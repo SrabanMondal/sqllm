@@ -41,45 +41,10 @@ type tableRenderOptions struct {
 
 // restrictForPrivacy returns col with its profile cut down to mode, so a
 // profile made under a looser privacy mode never shows more than the current
-// run allows. "" and samples-unmasked leave it unchanged.
+// run allows. "" and samples-unmasked leave it unchanged. The rule lives in
+// profile.Restrict, shared with the folder compiler.
 func restrictForPrivacy(col db.ColumnData, mode string) db.ColumnData {
-	p := col.Profile
-	if p == nil || mode == "" || mode == db.PrivacySamplesUnmasked {
-		return col
-	}
-	cp := *p
-	switch mode {
-	case db.PrivacySchema:
-		col.Profile = nil
-		return col
-	case db.PrivacyShape:
-		cp.TopValues = nil
-		if !numberOrISODate(cp.Min) || !numberOrISODate(cp.Max) {
-			cp.Min, cp.Max = "", ""
-		}
-	default: // samples: mask personal-looking columns even if the scan did not
-		personal := profile.PersonalName(col.Name)
-		for _, v := range cp.TopValues {
-			if profile.LooksPersonalValue(v.Value) {
-				personal = true
-			}
-		}
-		if personal {
-			cp.Masked, cp.TopValues, cp.Min, cp.Max = true, nil, "", ""
-		}
-	}
-	col.Profile = &cp
-	return col
-}
-
-func numberOrISODate(s string) bool {
-	if s == "" {
-		return false
-	}
-	if _, err := strconv.ParseFloat(s, 64); err == nil {
-		return true
-	}
-	return len(s) >= 10 && s[4] == '-' && s[7] == '-' && s[0] >= '0' && s[0] <= '9'
+	return profile.Restrict(col, mode)
 }
 
 // intentLookup returns a referenced table's intent ("" when unknown).
