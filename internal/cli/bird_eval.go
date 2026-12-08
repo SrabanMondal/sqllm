@@ -100,6 +100,9 @@ func (o birdEvalOptions) variant(mode AskPipelineMode) string {
 		if o.Agent.NoResultChecks {
 			parts = append(parts, "checks=off")
 		}
+		if o.Folder {
+			parts = append(parts, "folder=on")
+		}
 	}
 	return strings.Join(parts, ",")
 }
@@ -132,6 +135,9 @@ type birdEvalOptions struct {
 	ContextBudget int
 	Privacy       string // column profile privacy mode
 	Agent         AgentBudget
+	// Folder gives agent mode each database's schema folder, compiled next
+	// to its store (birdFolderPath) without the LLM pass when missing or stale.
+	Folder bool
 }
 
 func newBirdEvalCommand() *cobra.Command {
@@ -195,6 +201,7 @@ excluded from accuracy instead of being counted as wrong answers.`,
 	cmd.Flags().Float64Var(&opts.Agent.MaxCostUSD, "agent-budget-usd", DefaultAgentMaxCostUSD, "agent mode: cost budget per question in USD (the model is told to submit at 80%)")
 	cmd.Flags().DurationVar(&opts.Agent.MaxWall, "agent-timeout", DefaultAgentMaxWall, "agent mode: wall-time budget per question")
 	cmd.Flags().BoolVar(&resultChecks, "result-checks", true, "agent mode: check submit_sql results (empty, NULL group, all-NULL column) and ask the model to re-check, at most 2 rounds")
+	cmd.Flags().BoolVar(&opts.Folder, "folder", false, "agent mode: add the schema folder (map in context, ls/read/grep/search tools); each database's folder sits next to its store as <db>-<hash>.folder and is compiled without the LLM pass ($0) when missing or stale")
 	_ = cmd.MarkFlagRequired("questions")
 	_ = cmd.MarkFlagRequired("db-root")
 	return cmd
@@ -370,6 +377,17 @@ func runBirdEval(opts birdEvalOptions) error {
 		dbRuntime := *rt
 		dbRuntime.DatabaseURL = dbURL
 
+		agentOpts := opts.Agent
+		if opts.Folder && containsMode(opts.Modes, AskModeAgent) {
+			dir, err := prepareBirdFolder(store, benchStorePath(opts.WorkDir, dbID, sqlitePath), dbID, opts.Privacy, log)
+			if err != nil {
+				_ = target.Close()
+				cleanup()
+				return err
+			}
+			agentOpts.Folder = dir
+		}
+
 		for _, q := range byDB[dbID] {
 			var gold map[string]struct{}
 			var goldErr error
@@ -462,7 +480,7 @@ func runBirdEval(opts birdEvalOptions) error {
 						RenderProfiles: opts.Profiles,
 						// Phase 2: the agent's value tools obey the same privacy mode.
 						Privacy: opts.Privacy,
-						Agent:   opts.Agent,
+						Agent:   agentOpts,
 					})
 					res.ToolCalls, _, _ = summarizeTrace(trace)
 					res.Iterations = len(trace.Iterations)

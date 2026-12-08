@@ -53,6 +53,9 @@ type serveOptions struct {
 	ChainRetries int
 	// MaxAttempts caps the providers tried per question in chain mode.
 	MaxAttempts int
+	// Folder is a schema folder made by 'sqllm compile' that the agent
+	// navigates on top of its usual context and tools (empty: off).
+	Folder string
 }
 
 // Defaults of serve's time and attempt flags.
@@ -133,6 +136,7 @@ have no time limit unless --call-timeout is given.`,
 	f.DurationVar(&opts.CallTimeout, "call-timeout", DefaultCallTimeout, "Time limit of one model call; with --profiles a call past it moves to the next entry (single profile: only when set)")
 	f.IntVar(&opts.ChainRetries, "chain-retries", 0, "Retries of a busy provider in --profiles mode before moving on")
 	f.IntVar(&opts.MaxAttempts, "max-attempts", server.DefaultMaxAttempts, "Most --profiles entries tried for one question")
+	f.StringVar(&opts.Folder, "folder", "", "Schema folder made by 'sqllm compile': the agent gets its map and the ls/read/grep/search tools (off when empty)")
 	return cmd
 }
 
@@ -223,6 +227,18 @@ func runServe(ctx context.Context, opts serveOptions) error {
 	}
 
 	budget := AgentBudget{MaxCostUSD: opts.AgentMaxCostUSD}.withDefaults()
+	if dir := strings.TrimSpace(opts.Folder); dir != "" {
+		// Fail at start, not per question: a missing folder, or one compiled
+		// under a looser privacy mode than any provider's, is refused.
+		for _, l := range links {
+			f, err := openAgentFolder(dir, l.rt.Privacy)
+			if err != nil {
+				return err
+			}
+			f.Close()
+		}
+		budget.Folder = dir
+	}
 	httpClient := &http.Client{Timeout: 120 * time.Second}
 	askers := make([]*pipelineAsker, len(links))
 	for i, l := range links {
@@ -291,7 +307,7 @@ func runServe(ctx context.Context, opts serveOptions) error {
 	return listenAndServe(ctx, opts.Addr, srv.Handler(), log, "database", info.info.Database, "tables", info.info.Tables,
 		"model", rt.Models.SQL, "privacy", rt.Privacy, "spent_today_usd", spent, "daily_cap_usd", capUSD, "record", opts.Record,
 		"fallback_replay", opts.FallbackReplay, "question_timeout", opts.QuestionTimeout, "profiles", linkNames(links),
-		"call_policy", describePolicy(policy))
+		"call_policy", describePolicy(policy), "folder", budget.Folder)
 }
 
 // serveCallPolicy is the call policy of served questions: in chain mode

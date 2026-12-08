@@ -41,6 +41,10 @@ type AgentBudget struct {
 	// result, NULL group, all-NULL column). The zero value keeps them on, so
 	// callers that do not set it get the default.
 	NoResultChecks bool
+	// Folder, when set, is a schema folder made by 'sqllm compile': its map
+	// joins the start context and the folder tools (ls, read, grep, search)
+	// join the others (ask_agent_folder.go). Empty: off.
+	Folder string
 }
 
 func (b AgentBudget) withDefaults() AgentBudget {
@@ -97,7 +101,18 @@ func (agentStrategy) Generate(input AskPipelineInput, model string, log *slog.Lo
 	if err != nil {
 		return Generation{}, fmt.Errorf("failed to load schema for agent mode: %w", err)
 	}
-	input.emit(AskContextEvent{Whole: rc.All, Tables: rc.Tables, Tokens: rc.Tokens})
+	var fold *agentFolder
+	if strings.TrimSpace(input.Agent.Folder) != "" {
+		if fold, err = openAgentFolder(input.Agent.Folder, agentPrivacy(input)); err != nil {
+			return Generation{}, err
+		}
+		defer fold.Close()
+	}
+	mapTokens := 0
+	if fold != nil {
+		mapTokens = estimateTokens(fold.Map)
+	}
+	input.emit(AskContextEvent{Whole: rc.All, Tables: rc.Tables, Tokens: rc.Tokens + mapTokens})
 
 	r := &agentRun{
 		input:  input,
@@ -108,7 +123,13 @@ func (agentStrategy) Generate(input AskPipelineInput, model string, log *slog.Lo
 		env:    newAgentEnv(input, tables, rc.Tables, log),
 		routed: rc,
 		system: agentSystemPrompt(input.DBType),
-		tools:  agentTools(!input.Agent.NoResultChecks),
+		tools:  agentTools(!input.Agent.NoResultChecks, fold != nil),
+	}
+	if fold != nil {
+		r.env.folder = fold
+		r.system += agentFolderPrompt
+		r.mapTokens = mapTokens
+		log.Info("agent: schema folder on", "folder", fold.dir, "map_tokens", mapTokens)
 	}
 	return r.loop()
 }
@@ -124,6 +145,9 @@ type agentRun struct {
 	routed routedContext
 	system string
 	tools  []llm.ToolDefinition
+	// mapTokens is the estimate of the folder map in the start context (0
+	// when the folder is off).
+	mapTokens int
 
 	msgs     []llm.Message // sent history, append-only
 	start    time.Time
@@ -146,6 +170,15 @@ func (r *agentRun) loop() (Generation, error) {
 
 	firstText := r.routed.Text + "\nQuestion: " + r.input.Query
 	pending := llm.UserText(firstText)
+	promptChars := len(firstText)
+	if f := r.env.folder; f != nil {
+		// The map is the same for every question on this database: its own
+		// block, before the routed tables and the question, keeps it in the
+		// shared prefix.
+		mapText := folderMapHeader + f.Map
+		pending = llm.Message{Role: llm.RoleUser, Content: []llm.ContentBlock{llm.TextBlock(mapText), llm.TextBlock(firstText)}}
+		promptChars += len(mapText)
+	}
 
 	for {
 		if err := r.base.Err(); err != nil {
@@ -174,7 +207,7 @@ func (r *agentRun) loop() (Generation, error) {
 		uses := resp.ToolUses()
 		iter := AskIterationTrace{Iteration: r.turns, FullTables: r.knownTables()}
 		if r.turns == 1 {
-			iter.PromptChars = len(firstText)
+			iter.PromptChars = promptChars
 		}
 
 		if len(uses) == 0 {
@@ -359,7 +392,7 @@ func (r *agentRun) retrievedTables() []string {
 }
 
 func (r *agentRun) generation(sql string) Generation {
-	return Generation{SQL: sql, Iterations: r.turns, RetrievedTables: r.retrievedTables(), ContextTokens: r.routed.Tokens,
+	return Generation{SQL: sql, Iterations: r.turns, RetrievedTables: r.retrievedTables(), ContextTokens: r.routed.Tokens + r.mapTokens,
 		CostUSD: r.costUSD, Usage: r.usage, ResultChecks: r.env.checks.record(sql)}
 }
 
