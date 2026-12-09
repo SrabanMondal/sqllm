@@ -45,6 +45,11 @@ type AgentBudget struct {
 	// joins the start context and the folder tools (ls, read, grep, search)
 	// join the others (ask_agent_folder.go). Empty: off.
 	Folder string
+	// FolderFirst (needs Folder) starts from the folder map alone: no routed
+	// tables in the first message, so the model must navigate the folder to
+	// find its tables. An experiment against the default "map on top of the
+	// routed context" (PLAN.md, folder decisions).
+	FolderFirst bool
 }
 
 func (b AgentBudget) withDefaults() AgentBudget {
@@ -79,6 +84,28 @@ Rules:
 - Be quick. When the schema in the message is enough, call submit_sql right away; a few tool calls are usually enough otherwise.`
 }
 
+// agentFolderFirstPrompt is the system prompt when the agent starts from the
+// folder map alone (AgentBudget.FolderFirst).
+func agentFolderFirstPrompt(dbType string) string {
+	dialect := "SQLite"
+	if dbType == "postgres" {
+		dialect = "PostgreSQL"
+	}
+	return `You write one ` + dialect + ` query that answers the user's question. The database schema is a folder of markdown laid out like a code repository. The first message holds only its map, README.md (one line per area: tables linked by foreign keys; each area is a folder), and then the question. No table details are in the message: find the tables you need in the folder.
+
+Work like this:
+1. From the map, pick the likely area and open it with read <area>/_area.md, then the table pages you need with read <area>/<table>.md. When the map does not point to an area, use search (ranked files for a description) or grep (exact names or words). _joins.md has join paths and _glossary.md codes and terms. describe_table gives one table's facts when you already know its name.
+2. Some tables are archive, backup, staging or snapshot copies of others; a table page lists them under "Similar tables". Use the original table unless the question asks for a copy.
+3. When a filter depends on how values are written (names, codes, categories, dates, letter case), check the real values with sample_values before you write the filter.
+4. When you are unsure about a join, a filter or the result, try the query with run_query.
+5. Call submit_sql with the final query. Your answer counts only through submit_sql: SQL written as plain text is not used.
+
+Rules:
+- Read-only: one SELECT (or WITH ... SELECT) query.
+- Return only the columns the question asks for.
+- Be quick: open only the files you need; a few tool calls are usually enough.`
+}
+
 // agentStrategy is the new agent (PLAN.md "New default pipeline" steps 2-5):
 // the routed context as a cached prefix, read-only tools, budgets, and an
 // answer through submit_sql.
@@ -93,9 +120,18 @@ func (agentStrategy) Generate(input AskPipelineInput, model string, log *slog.Lo
 	if input.AskClient == nil {
 		return Generation{}, fmt.Errorf("agent mode needs a chat client")
 	}
-	rc, err := buildRoutedContext(input, log)
-	if err != nil {
-		return Generation{}, err
+	folderFirst := input.Agent.FolderFirst
+	if folderFirst && strings.TrimSpace(input.Agent.Folder) == "" {
+		return Generation{}, fmt.Errorf("folder-first agent needs a schema folder")
+	}
+	// Folder-first sends no routed tables, so it skips routing (and its
+	// question embedding) altogether.
+	var rc routedContext
+	var err error
+	if !folderFirst {
+		if rc, err = buildRoutedContext(input, log); err != nil {
+			return Generation{}, err
+		}
 	}
 	tables, err := input.Store.GetTables()
 	if err != nil {
@@ -127,7 +163,11 @@ func (agentStrategy) Generate(input AskPipelineInput, model string, log *slog.Lo
 	}
 	if fold != nil {
 		r.env.folder = fold
-		r.system += agentFolderPrompt
+		if folderFirst {
+			r.system = agentFolderFirstPrompt(input.DBType)
+		} else {
+			r.system += agentFolderPrompt
+		}
 		r.mapTokens = mapTokens
 		log.Info("agent: schema folder on", "folder", fold.dir, "map_tokens", mapTokens)
 	}
@@ -169,6 +209,9 @@ func (r *agentRun) loop() (Generation, error) {
 	defer cancel()
 
 	firstText := r.routed.Text + "\nQuestion: " + r.input.Query
+	if r.input.Agent.FolderFirst {
+		firstText = "Question: " + r.input.Query
+	}
 	pending := llm.UserText(firstText)
 	promptChars := len(firstText)
 	if f := r.env.folder; f != nil {

@@ -100,7 +100,9 @@ func (o birdEvalOptions) variant(mode AskPipelineMode) string {
 		if o.Agent.NoResultChecks {
 			parts = append(parts, "checks=off")
 		}
-		if o.Folder {
+		if o.Folder && o.Agent.FolderFirst {
+			parts = append(parts, "folder=first")
+		} else if o.Folder {
 			parts = append(parts, "folder=on")
 		}
 	}
@@ -170,6 +172,9 @@ excluded from accuracy instead of being counted as wrong answers.`,
 				return fmt.Errorf("no modes given")
 			}
 			opts.Agent.NoResultChecks = !resultChecks
+			if opts.Agent.FolderFirst {
+				opts.Folder = true // folder-first implies the folder
+			}
 			return runBirdEval(opts)
 		},
 	}
@@ -202,6 +207,7 @@ excluded from accuracy instead of being counted as wrong answers.`,
 	cmd.Flags().DurationVar(&opts.Agent.MaxWall, "agent-timeout", DefaultAgentMaxWall, "agent mode: wall-time budget per question")
 	cmd.Flags().BoolVar(&resultChecks, "result-checks", true, "agent mode: check submit_sql results (empty, NULL group, all-NULL column) and ask the model to re-check, at most 2 rounds")
 	cmd.Flags().BoolVar(&opts.Folder, "folder", false, "agent mode: add the schema folder (map in context, ls/read/grep/search tools); each database's folder sits next to its store as <db>-<hash>.folder and is compiled without the LLM pass ($0) when missing or stale")
+	cmd.Flags().BoolVar(&opts.Agent.FolderFirst, "folder-first", false, "agent mode, experiment: start from the folder map alone, with no routed tables in the first message (implies --folder)")
 	_ = cmd.MarkFlagRequired("questions")
 	_ = cmd.MarkFlagRequired("db-root")
 	return cmd

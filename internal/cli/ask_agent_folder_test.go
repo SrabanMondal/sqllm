@@ -386,6 +386,38 @@ func TestAgentStartContextWithFolder(t *testing.T) {
 	}
 }
 
+// Folder-first: the map and the question only, no routed tables, the
+// folder-first system prompt, and no folder means an error.
+func TestAgentFolderFirstStartContext(t *testing.T) {
+	dir := compileFixtureFolder(t, db.PrivacySamples)
+	q := "SELECT COUNT(*) FROM orders"
+	chat := newScriptedChat(callTool("t1", toolRead, map[string]any{"path": "README.md"}), submit("t2", q))
+	in := agentInput(t, chat, "")
+	in.Agent.Folder = dir
+	in.Agent.FolderFirst = true
+	gen, err := (agentStrategy{}).Generate(in, "claude-haiku-5-5", quietLog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := chat.reqs[0].Messages[0]
+	if len(first.Content) != 2 || !strings.HasPrefix(first.Content[0].Text, folderMapHeader+"# shop\n") ||
+		first.Content[1].Text != "Question: "+in.Query {
+		t.Fatalf("folder-first: first message = %+v", first.Content)
+	}
+	if chat.reqs[0].System != agentFolderFirstPrompt("sqlite") {
+		t.Error("folder-first: system prompt is not the folder-first prompt")
+	}
+	if gen.SQL != q || gen.ContextTokens <= 0 {
+		t.Errorf("gen = %+v", gen)
+	}
+
+	bad := agentInput(t, newScriptedChat(submit("t1", q)), "")
+	bad.Agent.FolderFirst = true
+	if _, err := (agentStrategy{}).Generate(bad, "claude-haiku-5-5", quietLog()); err == nil {
+		t.Error("folder-first without a folder should fail")
+	}
+}
+
 // The required end-to-end run: map, area, table page, then submit.
 func TestAgentFolderEndToEnd(t *testing.T) {
 	dir := compileFixtureFolder(t, db.PrivacySamples)

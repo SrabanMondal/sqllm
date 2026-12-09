@@ -34,6 +34,16 @@ func TestVariantDefaultsKeepOldKeys(t *testing.T) {
 	}
 }
 
+func TestVariantFolderFirst(t *testing.T) {
+	on := defaultBirdOpts()
+	on.Folder = true
+	first := on
+	first.Agent.FolderFirst = true
+	if on.variant(AskModeAgent) != "folder=on" || first.variant(AskModeAgent) != "folder=first" {
+		t.Fatalf("variants: on %q, first %q", on.variant(AskModeAgent), first.variant(AskModeAgent))
+	}
+}
+
 func TestVariantSeparatesSettings(t *testing.T) {
 	base := defaultBirdOpts()
 	unmasked := base
