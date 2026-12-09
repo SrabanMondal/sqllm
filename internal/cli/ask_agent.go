@@ -50,6 +50,9 @@ type AgentBudget struct {
 	// find its tables. An experiment against the default "map on top of the
 	// routed context" (PLAN.md, folder decisions).
 	FolderFirst bool
+	// SQLGuide adds a short SQL crash course (agentSQLGuide) to the system
+	// prompt. An experiment; off by default.
+	SQLGuide bool
 }
 
 func (b AgentBudget) withDefaults() AgentBudget {
@@ -170,6 +173,9 @@ func (agentStrategy) Generate(input AskPipelineInput, model string, log *slog.Lo
 		}
 		r.mapTokens = mapTokens
 		log.Info("agent: schema folder on", "folder", fold.dir, "map_tokens", mapTokens)
+	}
+	if input.Agent.SQLGuide {
+		r.system += agentSQLGuide
 	}
 	return r.loop()
 }

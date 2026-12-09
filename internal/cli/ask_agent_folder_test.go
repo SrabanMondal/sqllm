@@ -418,6 +418,26 @@ func TestAgentFolderFirstStartContext(t *testing.T) {
 	}
 }
 
+// The SQL guide is appended to the system prompt only when asked for.
+func TestAgentSQLGuidePrompt(t *testing.T) {
+	q := "SELECT COUNT(*) FROM orders"
+	for _, on := range []bool{false, true} {
+		chat := newScriptedChat(submit("t1", q))
+		in := agentInput(t, chat, "")
+		in.Agent.SQLGuide = on
+		if _, err := (agentStrategy{}).Generate(in, "claude-haiku-5-5", quietLog()); err != nil {
+			t.Fatal(err)
+		}
+		want := agentSystemPrompt("sqlite")
+		if on {
+			want += agentSQLGuide
+		}
+		if chat.reqs[0].System != want {
+			t.Errorf("guide %v: system prompt does not match", on)
+		}
+	}
+}
+
 // The required end-to-end run: map, area, table page, then submit.
 func TestAgentFolderEndToEnd(t *testing.T) {
 	dir := compileFixtureFolder(t, db.PrivacySamples)

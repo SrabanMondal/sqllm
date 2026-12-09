@@ -44,6 +44,17 @@ func TestVariantFolderFirst(t *testing.T) {
 	}
 }
 
+func TestVariantSQLGuide(t *testing.T) {
+	g := defaultBirdOpts()
+	g.Agent.SQLGuide = true
+	if v := g.variant(AskModeAgent); v != "guide=on" {
+		t.Fatalf("variant %q", v)
+	}
+	if g.caseKey(AskModeAgent, 7, "m") == defaultBirdOpts().caseKey(AskModeAgent, 7, "m") {
+		t.Fatal("guide run should not resume the default run's results")
+	}
+}
+
 func TestVariantSeparatesSettings(t *testing.T) {
 	base := defaultBirdOpts()
 	unmasked := base
