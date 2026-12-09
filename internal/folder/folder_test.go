@@ -170,12 +170,60 @@ func TestSimilarTables(t *testing.T) {
 			t.Errorf("%s lacks %q", p, want)
 		}
 	}
+	if !strings.Contains(file(t, fs, "order_items/orders.md"), want+". Use orders unless the question asks for orders_archive_2019.") {
+		t.Error("similar note lacks the use-the-original line")
+	}
+	// A single copy does not make its area a look-alike of the other.
+	if strings.Contains(file(t, fs, "README.md"), "LOOK-ALIKE") {
+		t.Error("fixture README marks a look-alike area")
+	}
 	// No note between unrelated names, even with equal columns.
 	if strings.Contains(file(t, fs, "audit_log/audit_log.md"), "Similar tables") {
 		t.Error("audit_log has a similar-table note")
 	}
 	if !shareStem(nameTokens("stg_frpm"), nameTokens("frpm")) || shareStem(nameTokens("orders"), nameTokens("customers")) {
 		t.Error("shareStem")
+	}
+}
+
+// A whole imported set of tables (races_f1, drivers_f1 beside races,
+// drivers) is marked as a look-alike area on the map, and each page's note
+// gives both row counts and says which table to use.
+func TestLookAlikeArea(t *testing.T) {
+	withRows := func(c db.ColumnData, rows int64) db.ColumnData {
+		c.Profile = &db.ColumnProfile{Privacy: db.PrivacySamplesUnmasked, SampledRows: rows, TableRows: rows, DistinctCount: rows}
+		return c
+	}
+	set := func(suffix string, rows int64) []db.TableSchema {
+		races, drivers, results := "races"+suffix, "drivers"+suffix, "results"+suffix
+		return []db.TableSchema{
+			{TableName: races, Columns: []db.ColumnData{withRows(pk("raceId"), rows), col("name", "TEXT"), col("year", "INTEGER")}},
+			{TableName: drivers, Columns: []db.ColumnData{withRows(pk("driverId"), rows), col("surname", "TEXT")}},
+			{TableName: results, Columns: []db.ColumnData{withRows(pk("resultId"), rows), col("raceId", "INTEGER"), col("driverId", "INTEGER")},
+				ForeignKeys: []db.ForeignKey{fk(results, "raceId", races, "raceId"), fk(results, "driverId", drivers, "driverId")}},
+		}
+	}
+	tables := append(set("", 976), set("_f1", 500)...)
+	fs := NewMemFS()
+	compile(t, tables, fs, Options{})
+
+	readme := file(t, fs, "README.md")
+	want := "[results_f1/](results_f1/_area.md) 3 tables: LOOK-ALIKE of results/ (3 of 3 tables copy tables there; use results/ unless the question asks for these)"
+	if !strings.Contains(readme, want) {
+		t.Errorf("README lacks %q:\n%s", want, readme)
+	}
+	if strings.Count(readme, "LOOK-ALIKE") != 1 {
+		t.Errorf("original area marked too:\n%s", readme)
+	}
+	if a := file(t, fs, "results_f1/_area.md"); !strings.Contains(a, "Original area: [results/](../results/_area.md).") {
+		t.Errorf("area page:\n%s", a)
+	}
+	if !strings.Contains(file(t, fs, "_areas.md"), "— LOOK-ALIKE of results/") {
+		t.Error("_areas.md lacks the look-alike mark")
+	}
+	note := "races_f1 looks like a copy of races (same 3 columns). Rows: races 976, races_f1 500. Use races unless the question asks for races_f1."
+	if p := file(t, fs, "results/races.md"); !strings.Contains(p, note) {
+		t.Errorf("races.md lacks %q:\n%s", note, p)
 	}
 }
 
@@ -264,6 +312,30 @@ func TestIncremental(t *testing.T) {
 	want := []string{".sqllm-folder.json", "departments/_area.md", "departments/departments.md"}
 	if !slices.Equal(rec.written, want) {
 		t.Fatalf("written %v, want %v", rec.written, want)
+	}
+}
+
+// Area lines that fill the budget right up to its edge: the single-table
+// line written after them must still fit. Name lengths vary so that some
+// run leaves almost no room after the last area line.
+func TestRootBudgetLongAreaLines(t *testing.T) {
+	for pad := 0; pad < 10; pad++ {
+		var tables []db.TableSchema
+		x := strings.Repeat("x", pad)
+		for i := 0; i < 200; i++ {
+			p := fmt.Sprintf("parent_%s_%03d", x, i)
+			c := fmt.Sprintf("child_%s_%03d", x, i)
+			tables = append(tables,
+				db.TableSchema{TableName: p, Columns: []db.ColumnData{pk("id")}},
+				db.TableSchema{TableName: c, Columns: []db.ColumnData{pk("id"), col("parent_id", "INTEGER")}, ForeignKeys: []db.ForeignKey{fk(c, "parent_id", p, "id")}})
+		}
+		for i := 0; i < 500; i++ {
+			tables = append(tables, db.TableSchema{TableName: fmt.Sprintf("single_%03d", i), Columns: []db.ColumnData{pk("id")}})
+		}
+		res := compile(t, tables, NewMemFS(), Options{})
+		if res.RootTokens > RootBudgetTokens {
+			t.Fatalf("pad %d: README is %d tokens, budget %d", pad, res.RootTokens, RootBudgetTokens)
+		}
 	}
 }
 

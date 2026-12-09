@@ -32,8 +32,34 @@ Tool calls over 60 questions: `run_query` 59, `read` 51, `describe_table` 47, `s
 table tools it already knew: `read` for area pages, `describe_table` for table details.
 
 No predicted query used an archive, backup, staging, snapshot or `_v2` copy (the routed
-agent used one once on these 60). The "Similar tables" note on each page appears to steer
-it to the original tables.
+agent used one once on these 60).
+
+**Correction (2026-12-09, failure review):** the check above looked only for those
+name patterns. It used a look-alike set three times. The L3 padding of `formula_1`
+includes Spider 1.0's own `formula_1` database (13 tables such as `races_formula_1`,
+`constructors_formula_1`, 500 sampled rows each, marked "unrelated" in the manifest).
+Folder-first queried those tables in Q247 and Q272 (both incorrect) and Q248 (correct by
+chance). The routed agent and map-on-top never did. The map showed `races/` and
+`races_formula_1/` as two equal areas, and the page note ("looks like a copy of races")
+did not say which table to use.
+
+## Failure review (19 incorrect)
+
+Tables compared with gold for all 19; six read in full (Q0, Q38, Q107, Q242, Q332, Q410).
+
+- **Right tables, wrong query: 17.** Misread question (Q242 counted races entered,
+  not wins), tie rule read as distinct counts (Q38), broad reading of "every printing"
+  (Q107), stricter string match than gold (Q410), precomputed percent column and no
+  school-level filter (Q0), sentinel `'No Colour'` kept (Q332), visits counted instead
+  of patients (Q411). 12 of the 19 also fail in the routed run.
+- **Wrong tables: 2** (Q247, Q272, the Spider look-alike set above). Q163 left out
+  `League` but did not use a wrong table.
+
+Fix (after this run, not measured yet): the "Similar tables" note now gives both row
+counts and says which table to use; an area where at least two, and at least half, of its
+tables copy tables of one other area is marked `LOOK-ALIKE of <area>/` on the map, in
+`_areas.md` and on its area page. All L0 and L3 folders were recompiled without a new
+LLM pass, so the folders now differ from the ones this run used.
 
 ## What it means
 

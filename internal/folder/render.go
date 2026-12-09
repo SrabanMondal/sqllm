@@ -98,6 +98,12 @@ func (c *compiler) renderReadme() string {
 
 	footer := "\n" + notesHeading + "\n" + defaultNotes
 	budget := RootBudgetTokens*3 - utf8.RuneCountInString(b.String()) - utf8.RuneCountInString(footer) - 120 // room for the "+N more" lines
+	singleHead := fmt.Sprintf("- %d single-table areas (one table each, page at `<area>/<table>.md`): ", single)
+	if single > 0 {
+		// The single-table line is written even when the area lines fill
+		// the budget, so its fixed part is reserved up front.
+		budget -= utf8.RuneCountInString(singleHead)
+	}
 
 	var lines []string
 	used := 0
@@ -115,6 +121,9 @@ func (c *compiler) renderReadme() string {
 			}
 			desc = clipRunes(desc, 110)
 		}
+		if l := a.copyLabel(); l != "" {
+			desc = l + ". " + desc
+		}
 		line := fmt.Sprintf("- [%s/](%s/_area.md) %d tables: %s\n", a.Slug, a.Slug, len(a.Tables), desc)
 		n := utf8.RuneCountInString(line)
 		if used+n > budget {
@@ -131,8 +140,8 @@ func (c *compiler) renderReadme() string {
 		fmt.Fprintf(&b, "- +%d more multi-table areas, see `_areas.md`\n", multi-shownMulti)
 	}
 	if single > 0 {
-		head := fmt.Sprintf("- %d single-table areas (one table each, page at `<area>/<table>.md`): ", single)
-		room := budget - used - utf8.RuneCountInString(head)
+		head := singleHead
+		room := budget - used
 		var names []string
 		shown, n := 0, 0
 		for _, a := range c.m.Areas {
@@ -174,6 +183,9 @@ func (c *compiler) renderAreas() string {
 		title := ""
 		if name != "" {
 			title = " " + name
+		}
+		if l := a.copyLabel(); l != "" {
+			title += " — " + l
 		}
 		links := make([]string, 0, len(a.Tables))
 		for _, t := range a.Tables {
@@ -391,6 +403,9 @@ func (c *compiler) renderArea(a *area) string {
 	}
 	if summary != "" {
 		b.WriteString(summary + " (written by the LLM pass)\n\n")
+	}
+	if l := a.copyLabel(); l != "" {
+		fmt.Fprintf(&b, "**%s.** Original area: [%s/](../%s/_area.md).\n\n", l, a.CopyOf.Slug, a.CopyOf.Slug)
 	}
 	fmt.Fprintf(&b, "%d tables linked by %d foreign keys. ", len(a.Tables), len(a.Edges))
 	keys := append([]string(nil), a.Tables...)

@@ -51,6 +51,10 @@ type area struct {
 	Tables  []string // sorted
 	Edges   []edge   // sorted, inside the area
 	Hash    string   // hash of member table hashes
+	// CopyOf is the area this one looks like a copy of (findAreaCopies), and
+	// CopyCount how many of its tables copy tables there.
+	CopyOf    *area
+	CopyCount int
 }
 
 func (a *area) single() bool { return len(a.Tables) == 1 }
@@ -193,6 +197,7 @@ func buildModel(tables []db.TableSchema, privacy string) *model {
 		}
 	}
 	findSimilar(m)
+	findAreaCopies(m)
 	return m
 }
 

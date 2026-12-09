@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/SrabanMondal/text2sql/internal/db"
 )
 
 // Similar-table detection: two tables are noted as similar when their names
@@ -25,6 +27,9 @@ type similarNote struct {
 	// Longer is +1 when this table's name has more words than the other's
 	// (so it is the likely copy), -1 when fewer, 0 when equal.
 	Longer int
+	// Rows and OtherRows are the row counts of this table and the other one,
+	// -1 when not known (no profile, or a privacy mode without counts).
+	Rows, OtherRows int64
 }
 
 func (s similarNote) text(self string) string {
@@ -32,13 +37,66 @@ func (s similarNote) text(self string) string {
 	if s.Shared != s.Total || s.Total != s.Others {
 		cols = fmt.Sprintf("%d columns in common; %s has %d, %s has %d", s.Shared, self, s.Total, s.Other, s.Others)
 	}
+	rows := ""
+	if s.Rows >= 0 && s.OtherRows >= 0 {
+		rows = fmt.Sprintf(" Rows: %s %s, %s %s.", self, formatCount(s.Rows), s.Other, formatCount(s.OtherRows))
+	}
 	switch s.Longer {
 	case 1:
-		return fmt.Sprintf("%s looks like a copy of %s (%s)", self, s.Other, cols)
+		return fmt.Sprintf("%s looks like a copy of %s (%s).%s Use %s unless the question asks for %s.", self, s.Other, cols, rows, s.Other, self)
 	case -1:
-		return fmt.Sprintf("%s looks like a copy of %s (%s)", s.Other, self, cols)
+		return fmt.Sprintf("%s looks like a copy of %s (%s).%s Use %s unless the question asks for %s.", s.Other, self, cols, rows, self, s.Other)
 	}
-	return fmt.Sprintf("%s and %s look like copies of one table (%s)", self, s.Other, cols)
+	return fmt.Sprintf("%s and %s look like copies of one table (%s).%s", self, s.Other, cols, rows)
+}
+
+// copyOf is the table this one looks like a copy of (its name is longer and
+// its columns match), or "" when it is not a copy.
+func (ti *tableInfo) copyOf() string {
+	for _, s := range ti.Similar {
+		if s.Longer == 1 {
+			return s.Other
+		}
+	}
+	return ""
+}
+
+// findAreaCopies marks an area as a look-alike of another when at least two,
+// and at least half, of its tables are copies of tables in that one other
+// area, e.g. a whole
+// imported or snapshot set of tables (races_formula_1, drivers_formula_1, ...
+// beside races, drivers, ...). The map then points to the original area.
+func findAreaCopies(m *model) {
+	for _, a := range m.Areas {
+		count := map[*area]int{}
+		for _, t := range a.Tables {
+			if o := m.Tables[t].copyOf(); o != "" {
+				if oa := m.Tables[o].Area; oa != a {
+					count[oa]++
+				}
+			}
+		}
+		var best *area
+		for oa, n := range count {
+			if best == nil || n > count[best] || (n == count[best] && oa.Slug < best.Slug) {
+				best = oa
+			}
+		}
+		// At least two copied tables: one shared table (a "student" table in
+		// two unrelated schemas) is not a copied set.
+		if best != nil && count[best] >= 2 && 2*count[best] >= len(a.Tables) {
+			a.CopyOf, a.CopyCount = best, count[best]
+		}
+	}
+}
+
+// copyLabel is the map's warning for a look-alike area, "" for others.
+func (a *area) copyLabel() string {
+	if a.CopyOf == nil {
+		return ""
+	}
+	return fmt.Sprintf("LOOK-ALIKE of %s/ (%d of %d tables copy tables there; use %s/ unless the question asks for these)",
+		a.CopyOf.Slug, a.CopyCount, len(a.Tables), a.CopyOf.Slug)
 }
 
 // nameTokens splits a table name into lower-case word tokens, breaking at
@@ -166,8 +224,9 @@ func findSimilar(m *model) {
 					longer = -1
 				}
 				ta, tb := m.Tables[a.name], m.Tables[b.name]
-				ta.Similar = append(ta.Similar, similarNote{Other: b.name, Shared: shared, Total: len(a.cols), Others: len(b.cols), Score: score, Longer: longer})
-				tb.Similar = append(tb.Similar, similarNote{Other: a.name, Shared: shared, Total: len(b.cols), Others: len(a.cols), Score: score, Longer: -longer})
+				ra, rb := knownRows(ta.T), knownRows(tb.T)
+				ta.Similar = append(ta.Similar, similarNote{Other: b.name, Shared: shared, Total: len(a.cols), Others: len(b.cols), Score: score, Longer: longer, Rows: ra, OtherRows: rb})
+				tb.Similar = append(tb.Similar, similarNote{Other: a.name, Shared: shared, Total: len(b.cols), Others: len(a.cols), Score: score, Longer: -longer, Rows: rb, OtherRows: ra})
 			}
 		}
 	}
@@ -180,4 +239,11 @@ func findSimilar(m *model) {
 			return s[i].Other < s[j].Other
 		})
 	}
+}
+
+func knownRows(t db.TableSchema) int64 {
+	if n, ok := tableRows(t); ok {
+		return n
+	}
+	return -1
 }
