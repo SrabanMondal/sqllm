@@ -17,6 +17,7 @@ provider failed) are excluded from accuracy and counted separately.
 | 2026-12-07 | [Phase 2: agent with tools](2026-12-07-phase2-agent.md) | claude-haiku-5-5 | 60 x L0, L3 | **agent 73.3% → 71.7%** | — |
 | 2026-12-08 | [Full Mini-Dev: agent on all 500](2026-12-08-full500-agent.md) | claude-haiku-5-5 | 500 x L0, L3 | **agent 72.8% → 76.2%** | — (leaderboard Haiku 5.5: 59.6%) |
 | 2026-12-08 | [Result checks and schema folder](2026-12-08-f4-checks-folder.md) | claude-haiku-5-5 | 60 x L0, L3 | checks 75.0% → 71.7%; +folder 66.7% → 78.3% (tools unused; noise) | — |
+| 2026-12-09 | [Folder-first: start from the map alone](2026-12-09-f5-folder-first.md) | claude-haiku-5-5 | 60 x L3 | folder-first 68.3% at L3 ($0.0025/q, 4.7 turns, ~1.5k-token start) | — |
 
 ## How to add a record
 
