@@ -156,6 +156,14 @@ func prepareBirdStore(ds bench.Dataset, dbID, workDir string, embedder llm.Clien
 		embedText := intent
 		if len(hintLines) > 0 {
 			embedText += "\n\nColumns:\n- " + strings.Join(hintLines, "\n- ")
+		} else {
+			// No column descriptions (Spider 2.0 ships none): the column
+			// names are the only signal routing has besides the table name.
+			names := make([]string, 0, len(t.Columns))
+			for _, col := range t.Columns {
+				names = append(names, col.Name)
+			}
+			embedText += "\n\nColumns: " + strings.Join(names, ", ")
 		}
 		vec, err := embedder.Embed(embeddingModel, truncateText(embedText, 6000))
 		if err != nil {

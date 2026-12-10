@@ -55,6 +55,23 @@ func TestVariantSQLGuide(t *testing.T) {
 	}
 }
 
+// Spider 2.0 ids reuse BIRD's numbers (local002 → 2): the dataset keeps them apart.
+func TestVariantDataset(t *testing.T) {
+	s2 := defaultBirdOpts()
+	s2.Dataset = "spider2-lite"
+	if v := s2.variant(AskModeAgent); v != "dataset=spider2-lite" {
+		t.Fatalf("variant %q", v)
+	}
+	if s2.caseKey(AskModeAgent, 2, "m") == defaultBirdOpts().caseKey(AskModeAgent, 2, "m") {
+		t.Fatal("spider2-lite task 2 shares a key with BIRD question 2")
+	}
+	bird := defaultBirdOpts()
+	bird.Dataset = "bird"
+	if bird.variant(AskModeAgent) != "" {
+		t.Fatal("explicit --dataset bird should keep the old keys")
+	}
+}
+
 func TestVariantSeparatesSettings(t *testing.T) {
 	base := defaultBirdOpts()
 	unmasked := base

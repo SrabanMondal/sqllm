@@ -75,6 +75,11 @@ func (r birdCaseResult) key() string {
 // default runs (and of files written before variants existed) are unchanged.
 func (o birdEvalOptions) variant(mode AskPipelineMode) string {
 	var parts []string
+	if o.Dataset != "" && o.Dataset != "bird" {
+		// Other datasets reuse BIRD's integer ids (local002 → 2): the dataset
+		// keeps their keys apart from BIRD questions with the same number.
+		parts = append(parts, "dataset="+o.Dataset)
+	}
 	switch mode {
 	case AskModeRouted, AskModeFullSchema, AskModeAgent:
 		if !o.Profiles {
@@ -143,6 +148,36 @@ type birdEvalOptions struct {
 	// Folder gives agent mode each database's schema folder, compiled next
 	// to its store (birdFolderPath) without the LLM pass when missing or stale.
 	Folder bool
+	// Dataset is "bird" (default) or "spider2-lite" (its SQLite tasks, scored
+	// with the official Spider 2.0 rules). Spider2Root is the spider2-lite
+	// folder of the Spider2 repository; --db-root then holds <db>/<db>.sqlite.
+	Dataset     string
+	Spider2Root string
+}
+
+// dataset builds the benchmark adapter the options name.
+func (o birdEvalOptions) dataset() (bench.Dataset, error) {
+	switch o.Dataset {
+	case "", "bird":
+		if strings.TrimSpace(o.QuestionsPath) == "" {
+			return nil, fmt.Errorf("--questions is required for BIRD")
+		}
+		return bench.BIRD{QuestionsPath: o.QuestionsPath, DBRoot: o.DBRoot, DescRoot: o.DescRoot}, nil
+	case "spider2-lite":
+		if strings.TrimSpace(o.Spider2Root) == "" {
+			return nil, fmt.Errorf("--spider2-root is required for spider2-lite")
+		}
+		return bench.Spider2Lite{Root: o.Spider2Root, DBRoot: o.DBRoot}, nil
+	}
+	return nil, fmt.Errorf("unknown --dataset %q (bird, spider2-lite)", o.Dataset)
+}
+
+// caseLabel is how a question is shown in progress lines and the ledger.
+func caseLabel(ds bench.Dataset, q bench.Question) string {
+	if _, ok := ds.(bench.Spider2Lite); ok {
+		return bench.Spider2InstanceID(q.ID)
+	}
+	return "q" + q.ID
 }
 
 func newBirdEvalCommand() *cobra.Command {
@@ -183,7 +218,7 @@ excluded from accuracy instead of being counted as wrong answers.`,
 	}
 
 	home, _ := os.UserHomeDir()
-	cmd.Flags().StringVar(&opts.QuestionsPath, "questions", "", "Path to mini_dev_sqlite.jsonl (required)")
+	cmd.Flags().StringVar(&opts.QuestionsPath, "questions", "", "Path to mini_dev_sqlite.jsonl (required for BIRD)")
 	cmd.Flags().StringVar(&opts.DBRoot, "db-root", "", "Path to BIRD dev_databases folder (required)")
 	cmd.Flags().StringVar(&opts.WorkDir, "work-dir", filepath.Join(home, ".sqllm", "eval", "bird"), "Folder for cached per-database metadata stores")
 	cmd.Flags().StringVar(&opts.OutPath, "out", "bird-results.jsonl", "JSONL file results are appended to (also used to resume)")
@@ -212,7 +247,8 @@ excluded from accuracy instead of being counted as wrong answers.`,
 	cmd.Flags().BoolVar(&opts.Folder, "folder", false, "agent mode: add the schema folder (map in context, ls/read/grep/search tools); each database's folder sits next to its store as <db>-<hash>.folder and is compiled without the LLM pass ($0) when missing or stale")
 	cmd.Flags().BoolVar(&opts.Agent.FolderFirst, "folder-first", false, "agent mode, experiment: start from the folder map alone, with no routed tables in the first message (implies --folder)")
 	cmd.Flags().BoolVar(&opts.Agent.SQLGuide, "sql-guide", false, "agent mode, experiment: add a short SQL crash course (NULLs, joins, ties, SQLite traps, checking) to the system prompt")
-	_ = cmd.MarkFlagRequired("questions")
+	cmd.Flags().StringVar(&opts.Dataset, "dataset", "bird", "Benchmark: bird (BIRD Mini-Dev, --questions) or spider2-lite (its 135 SQLite tasks, --spider2-root; --db-root holds <db>/<db>.sqlite; scored with the official Spider 2.0 rules)")
+	cmd.Flags().StringVar(&opts.Spider2Root, "spider2-root", "", "spider2-lite folder of the Spider2 repository (spider2-lite.jsonl, evaluation_suite/gold, resource/documents)")
 	_ = cmd.MarkFlagRequired("db-root")
 	return cmd
 }
@@ -241,7 +277,11 @@ func runBirdEval(opts birdEvalOptions) error {
 
 	llm.SetMaxRequestsPerHour(opts.MaxPerHour)
 
-	ds := bench.BIRD{QuestionsPath: opts.QuestionsPath, DBRoot: opts.DBRoot, DescRoot: opts.DescRoot}
+	ds, err := opts.dataset()
+	if err != nil {
+		return err
+	}
+	spider2, isSpider2 := ds.(bench.Spider2Lite)
 	questions, err := selectBirdQuestions(ds, opts)
 	if err != nil {
 		return err
@@ -402,6 +442,7 @@ func runBirdEval(opts birdEvalOptions) error {
 			var gold map[string]struct{}
 			var goldErr error
 			goldRun := false
+			var spider2Gold bench.Spider2Gold
 
 			for _, mode := range opts.Modes {
 				caseNo++
@@ -436,7 +477,11 @@ func runBirdEval(opts birdEvalOptions) error {
 				}
 
 				if !goldRun {
-					gold, goldErr = bench.RowSet(target, q.GoldSQL, opts.QueryTimeout)
+					if isSpider2 {
+						spider2Gold, goldErr = spider2.Gold(q.ID)
+					} else {
+						gold, goldErr = bench.RowSet(target, q.GoldSQL, opts.QueryTimeout)
+					}
 					goldRun = true
 				}
 
@@ -503,7 +548,7 @@ func runBirdEval(opts birdEvalOptions) error {
 				caseCost := llm.CostUSD() - costBefore
 				res.CostUSD += caseCost
 				if err := appendLedger(ledgerPath, spendEntry{Run: runName, Kind: "case", Model: rt.Models.SQL, CostUSD: caseCost,
-					Note: fmt.Sprintf("%s q%d", mode, qid)}); err != nil {
+					Note: fmt.Sprintf("%s %s", mode, caseLabel(ds, q))}); err != nil {
 					_ = target.Close()
 					cleanup()
 					return err
@@ -530,6 +575,21 @@ func runBirdEval(opts birdEvalOptions) error {
 				case runErr != nil:
 					res.Status = birdIncorrect
 					res.Error = runErr.Error()
+				case isSpider2:
+					ok, detail, predErr, scoreErr := bench.ScoreSpider2(sqlitePath, res.PredSQL, spider2Gold, opts.QueryTimeout)
+					switch {
+					case scoreErr != nil:
+						res.Status = birdGoldError
+						res.Error = "scoring failed: " + scoreErr.Error()
+					case predErr != nil:
+						res.Status = birdIncorrect
+						res.Error = "predicted SQL failed: " + predErr.Error()
+					case ok:
+						res.Status = birdCorrect
+					default:
+						res.Status = birdIncorrect
+						res.Error = detail
+					}
 				default:
 					pred, predErr := bench.RowSet(target, res.PredSQL, opts.QueryTimeout)
 					if predErr != nil {
@@ -549,8 +609,8 @@ func runBirdEval(opts birdEvalOptions) error {
 					cleanup()
 					return err
 				}
-				fmt.Printf("[%d/%d] %-12s q%-4d %-24s %-11s %-10s %5.1fs llm=%d tok=%d+%d $%.4f (total $%.3f)\n",
-					caseNo, total, mode, qid, q.DBID, q.Difficulty, res.Status,
+				fmt.Printf("[%d/%d] %-12s %-8s %-24s %-11s %-10s %5.1fs llm=%d tok=%d+%d $%.4f (total $%.3f)\n",
+					caseNo, total, mode, caseLabel(ds, q), q.DBID, q.Difficulty, res.Status,
 					float64(res.LatencyMs)/1000, res.LLMRequests, res.PromptTokens, res.CompletionTokens,
 					res.CostUSD, guard.spent())
 			}
