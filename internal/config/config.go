@@ -49,6 +49,19 @@ type EmbeddingProfile struct {
 	Provider  string `yaml:"provider" json:"provider"`
 	BaseURL   string `yaml:"base_url" json:"base_url"`
 	APIKeyEnv string `yaml:"api_key_env" json:"api_key_env"`
+	// Server, when set, makes sqllm start a local embedding server (llama.cpp's
+	// llama-server) at base_url the first time it needs embeddings, and stop it
+	// at exit. A server already answering there is used as it is.
+	Server *EmbeddingServerProfile `yaml:"server,omitempty" json:"server,omitempty"`
+}
+
+// EmbeddingServerProfile names the server program and model to start.
+type EmbeddingServerProfile struct {
+	Command             string   `yaml:"command" json:"command"`                                                 // path to llama-server(.exe)
+	Model               string   `yaml:"model" json:"model"`                                                     // path to the GGUF model
+	Args                []string `yaml:"args,omitempty" json:"args,omitempty"`                                   // default: --pooling last -c 8192
+	Log                 string   `yaml:"log,omitempty" json:"log,omitempty"`                                     // default ~/.sqllm/logs/embedding-server.log
+	StartTimeoutSeconds int      `yaml:"start_timeout_seconds,omitempty" json:"start_timeout_seconds,omitempty"` // default 120
 }
 
 // Profile holds database-bound configuration. Provider is the chat provider:

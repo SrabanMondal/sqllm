@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/SrabanMondal/text2sql/internal/config"
 	"github.com/SrabanMondal/text2sql/internal/db"
@@ -42,6 +43,8 @@ type Runtime struct {
 	EmbeddingBaseURL   string
 	EmbeddingKey       string
 	EmbeddingKeySource string // env var the key came from; "" = no key
+	// EmbeddingServer is the local server sqllm starts on demand (nil: none).
+	EmbeddingServer *llm.EmbeddingServer
 
 	// Privacy is the column-profile privacy mode: db.PrivacySamples (default),
 	// db.PrivacyShape or db.PrivacySchema.
@@ -266,6 +269,15 @@ func resolveEmbedding(rt *Runtime, p *config.Profile, name string) error {
 		}
 		rt.EmbeddingKey, rt.EmbeddingKeySource = key, envName
 	}
+	if s := p.Embedding.Server; s != nil {
+		if strings.TrimSpace(s.Command) == "" || strings.TrimSpace(s.Model) == "" {
+			return fmt.Errorf("profile %q: embedding.server needs command (llama-server) and model (GGUF file)", name)
+		}
+		rt.EmbeddingServer = &llm.EmbeddingServer{
+			Command: s.Command, Model: s.Model, Args: s.Args, LogPath: s.Log,
+			StartTimeout: time.Duration(s.StartTimeoutSeconds) * time.Second,
+		}
+	}
 	return nil
 }
 
@@ -281,6 +293,7 @@ func (rt *Runtime) ClientConfig(model, systemPrompt string, httpClient *http.Cli
 		EmbeddingProvider: llm.Provider(rt.EmbeddingProvider),
 		EmbeddingBaseURL:  rt.EmbeddingBaseURL,
 		EmbeddingAPIKey:   rt.EmbeddingKey,
+		EmbeddingServer:   rt.EmbeddingServer,
 		Meter:             rt.Meter,
 		Pacer:             rt.Pacer,
 	}

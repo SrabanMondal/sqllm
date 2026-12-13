@@ -202,10 +202,12 @@ func TestPrepareBirdStoreAddsProfilesWithoutEmbedding(t *testing.T) {
 type countingEmbedder struct {
 	fakeLLM
 	embeds int
+	texts  []string
 }
 
-func (c *countingEmbedder) Embed(string, string) ([]float32, error) {
+func (c *countingEmbedder) Embed(_ string, text string) ([]float32, error) {
 	c.embeds++
+	c.texts = append(c.texts, text)
 	return []float32{1}, nil
 }
 

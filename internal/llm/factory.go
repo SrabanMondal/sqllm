@@ -47,6 +47,9 @@ type Config struct {
 	EmbeddingProvider Provider
 	EmbeddingBaseURL  string
 	EmbeddingAPIKey   string
+	// EmbeddingServer, when set, is a local server sqllm starts on demand
+	// behind EmbeddingBaseURL (embedserver.go).
+	EmbeddingServer *EmbeddingServer
 
 	HTTPClient *http.Client
 	Log        *slog.Logger
@@ -124,14 +127,18 @@ func NewEmbedder(cfg Config) (Embedder, error) {
 	if strings.TrimSpace(baseURL) == "" {
 		return nil, fmt.Errorf("invalid LLM config: embedding base URL is required")
 	}
-	return &OpenAICompatClient{
+	client := &OpenAICompatClient{
 		BaseURL:    baseURL,
 		APIKey:     key,
 		HTTPClient: cfg.HTTPClient,
 		Log:        cfg.Log,
 		Meter:      cfg.Meter,
 		Pacer:      cfg.Pacer,
-	}, nil
+	}
+	if cfg.EmbeddingServer != nil {
+		return &managedEmbedder{inner: client, baseURL: baseURL, spec: *cfg.EmbeddingServer, log: cfg.Log}, nil
+	}
+	return client, nil
 }
 
 // composedClient is a Client made of a chat model and an embedder.

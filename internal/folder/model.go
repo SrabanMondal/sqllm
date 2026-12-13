@@ -67,8 +67,19 @@ type model struct {
 }
 
 // buildModel restricts profiles to the privacy mode, hashes every table,
-// groups tables into areas and assigns file paths.
+// groups tables into foreign-key areas and assigns file paths.
 func buildModel(tables []db.TableSchema, privacy string) *model {
+	m, groups := buildGraph(tables, privacy)
+	findSimilar(m, nil)
+	layoutAreas(m, groups)
+	findAreaCopies(m)
+	return m
+}
+
+// buildGraph restricts profiles to the privacy mode, hashes every table,
+// links the foreign keys and returns the connected components of the
+// foreign-key graph as unsorted, unnamed areas.
+func buildGraph(tables []db.TableSchema, privacy string) (*model, []*area) {
 	m := &model{Tables: make(map[string]*tableInfo, len(tables))}
 	lower := map[string]string{}
 	for _, t := range tables {
@@ -154,41 +165,80 @@ func buildModel(tables []db.TableSchema, privacy string) *model {
 		r := find(n)
 		groups[r] = append(groups[r], n)
 	}
+	var areas []*area
 	for _, members := range groups {
-		sort.Strings(members)
-		a := &area{Tables: members, Central: centralTable(members, m.Tables)}
-		set := map[string]bool{}
-		for _, t := range members {
-			set[t] = true
-		}
-		hashes := make([]string, 0, len(members))
-		for _, t := range members {
-			hashes = append(hashes, t+":"+m.Tables[t].Hash)
-			for _, e := range m.Tables[t].Out {
-				if set[e.To] {
-					a.Edges = append(a.Edges, e)
-				}
+		areas = append(areas, newArea(m, members))
+	}
+	return m, areas
+}
+
+// newArea makes an area of the given tables: sorted members, the central
+// table, the foreign keys inside it and its hash.
+func newArea(m *model, members []string) *area {
+	sort.Strings(members)
+	a := &area{Tables: members, Central: centralTable(members, m.Tables)}
+	set := map[string]bool{}
+	for _, t := range members {
+		set[t] = true
+	}
+	hashes := make([]string, 0, len(members))
+	for _, t := range members {
+		hashes = append(hashes, t+":"+m.Tables[t].Hash)
+		for _, e := range m.Tables[t].Out {
+			if set[e.To] {
+				a.Edges = append(a.Edges, e)
 			}
 		}
-		sort.Slice(a.Edges, func(i, j int) bool { return lessEdge(a.Edges[i], a.Edges[j]) })
-		a.Hash = shortHash(strings.Join(hashes, "\n"))
-		m.Areas = append(m.Areas, a)
 	}
-	sort.Slice(m.Areas, func(i, j int) bool {
-		a, b := m.Areas[i], m.Areas[j]
+	sort.Slice(a.Edges, func(i, j int) bool { return lessEdge(a.Edges[i], a.Edges[j]) })
+	a.Hash = shortHash(strings.Join(hashes, "\n"))
+	return a
+}
+
+// multiTableShare is the share of tables that sit in multi-table areas.
+func multiTableShare(areas []*area, tables int) float64 {
+	if tables == 0 {
+		return 0
+	}
+	n := 0
+	for _, a := range areas {
+		if !a.single() {
+			n += len(a.Tables)
+		}
+	}
+	return float64(n) / float64(tables)
+}
+
+// layoutAreas sorts the areas (larger first, then by central table), gives
+// each area without a slug one made from its central table, and assigns
+// every table its page path. Slugs and paths are unique
+// case-insensitively (Windows, macOS). Areas with a slug already set (from
+// a saved grouping) keep it.
+func layoutAreas(m *model, areas []*area) {
+	sort.Slice(areas, func(i, j int) bool {
+		a, b := areas[i], areas[j]
 		if len(a.Tables) != len(b.Tables) {
 			return len(a.Tables) > len(b.Tables)
 		}
 		if la, lb := strings.ToLower(a.Central), strings.ToLower(b.Central); la != lb {
 			return la < lb
 		}
-		return a.Central < b.Central
+		if a.Central != b.Central {
+			return a.Central < b.Central
+		}
+		return a.Slug < b.Slug
 	})
-
-	// Slugs and file paths, unique case-insensitively (Windows, macOS).
+	m.Areas = areas
 	usedArea := map[string]bool{"_removed": true}
 	for _, a := range m.Areas {
-		a.Slug = uniqueSlug(slugify(a.Central), usedArea)
+		if a.Slug != "" {
+			usedArea[a.Slug] = true
+		}
+	}
+	for _, a := range m.Areas {
+		if a.Slug == "" {
+			a.Slug = uniqueSlug(slugify(a.Central), usedArea)
+		}
 		usedFile := map[string]bool{"_area": true}
 		for _, t := range a.Tables {
 			ti := m.Tables[t]
@@ -196,9 +246,6 @@ func buildModel(tables []db.TableSchema, privacy string) *model {
 			ti.File = a.Slug + "/" + uniqueSlug(slugify(t), usedFile) + ".md"
 		}
 	}
-	findSimilar(m)
-	findAreaCopies(m)
-	return m
 }
 
 // centralTable is the member with the highest foreign-key degree, then the

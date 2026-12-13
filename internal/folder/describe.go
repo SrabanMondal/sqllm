@@ -20,15 +20,25 @@ const DescribeSystemPrompt = "You document database schemas for people and AI ag
 // singlesPerRequest is how many single-table areas share one LLM request.
 const singlesPerRequest = 25
 
-// Request is one LLM request of the compile pass: one multi-table area, or a
-// group of single-table areas.
+// Request is one LLM request of the compile pass: in fk area mode one
+// multi-table area, or a group of single-table areas; in llm area mode a
+// pack of tables that need purposes (Kind KindPurposes) or the table list of
+// one database to group into areas (Kind KindGrouping).
 type Request struct {
 	ID       string   // letters, digits and '-'; also the batch custom id
+	Kind     string   // "" (fk mode), KindPurposes or KindGrouping
 	AreaSlug string   // multi-table area to name; "" for a group of single tables
 	Areas    []string // slugs of the areas this request covers
 	Tables   []TableBrief
+	Entries  []GroupEntry // KindGrouping: the tables and families to group
 	Prompt   string
 }
+
+// Request kinds of the llm area mode.
+const (
+	KindPurposes = "purposes"
+	KindGrouping = "grouping"
+)
 
 // TableBrief is what the LLM sees of one table.
 type TableBrief struct {
@@ -36,6 +46,19 @@ type TableBrief struct {
 	Description string // stored description ("" when none)
 	NeedPurpose bool
 	Columns     []ColumnBrief
+	// llm area mode: columns left out by the cap, and the family this table
+	// stands for ("" when none) with its size.
+	MoreColumns int
+	Family      string
+	FamilySize  int
+}
+
+// GroupEntry is one line of a grouping request: a table, or a family by its
+// pattern.
+type GroupEntry struct {
+	Name    string   // table name or family pattern
+	Members []string // the tables it stands for
+	Info    string   // purpose, or the first column names
 }
 
 // ColumnBrief is one column of a TableBrief.
@@ -50,6 +73,14 @@ type Response struct {
 	Summary  string                       `json:"summary"`
 	Purposes map[string]string            `json:"purposes"`
 	Glossary map[string]map[string]string `json:"glossary"`
+	Areas    []ResponseArea               `json:"areas,omitempty"` // KindGrouping
+}
+
+// ResponseArea is one area of a grouping reply.
+type ResponseArea struct {
+	Name    string   `json:"name"`
+	Summary string   `json:"summary"`
+	Tables  []string `json:"tables"`
 }
 
 // Describer runs the LLM pass. Results are keyed by Request.ID; a request
@@ -71,6 +102,10 @@ type Estimate struct {
 
 // expectedOutput guesses a request's output tokens.
 func expectedOutput(r Request) int64 {
+	if r.Kind == KindGrouping {
+		// each entry's name once, plus area names and summaries
+		return 300 + 12*int64(len(r.Entries))
+	}
 	n := int64(20)
 	if r.AreaSlug != "" {
 		n += 50
@@ -94,6 +129,15 @@ func estimate(reqs []Request, model string, batch bool) Estimate {
 		e.OutputTokens += out
 		e.CostUSD += llm.EstimateCost(model, in, out, batch) // priced per request
 	}
+	return e
+}
+
+// plus adds another pass's estimate to this one.
+func (e Estimate) plus(o Estimate) Estimate {
+	e.Requests += o.Requests
+	e.InputTokens += o.InputTokens
+	e.OutputTokens += o.OutputTokens
+	e.CostUSD += o.CostUSD
 	return e
 }
 

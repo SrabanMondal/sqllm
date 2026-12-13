@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/SrabanMondal/text2sql/internal/bench"
 	"github.com/SrabanMondal/text2sql/internal/db"
@@ -153,19 +154,11 @@ func prepareBirdStore(ds bench.Dataset, dbID, workDir string, embedder llm.Clien
 			return nil, nil, fmt.Errorf("store intent %s: %w", t.TableName, err)
 		}
 
-		embedText := intent
-		if len(hintLines) > 0 {
-			embedText += "\n\nColumns:\n- " + strings.Join(hintLines, "\n- ")
-		} else {
-			// No column descriptions (Spider 2.0 ships none): the column
-			// names are the only signal routing has besides the table name.
-			names := make([]string, 0, len(t.Columns))
-			for _, col := range t.Columns {
-				names = append(names, col.Name)
-			}
-			embedText += "\n\nColumns: " + strings.Join(names, ", ")
+		names := make([]string, 0, len(t.Columns))
+		for _, col := range t.Columns {
+			names = append(names, col.Name)
 		}
-		vec, err := embedder.Embed(embeddingModel, truncateText(embedText, 6000))
+		vec, err := embedder.Embed(embeddingModel, tableEmbedText(intent, t.TableName, names, hintLines))
 		if err != nil {
 			cleanup()
 			return nil, nil, fmt.Errorf("embed %s: %w", t.TableName, err)
@@ -185,6 +178,92 @@ func prepareBirdStore(ds bench.Dataset, dbID, workDir string, embedder llm.Clien
 	return store, cleanup, nil
 }
 
+// maxEmbedRunes caps the text embedded per table: wide tables (census
+// tables carry ~27k characters of column descriptions) took 10–20 s each to
+// embed on CPU with the full text.
+const maxEmbedRunes = 1500
+
+// tableEmbedText is the text embedded for one table, at most maxEmbedRunes
+// runes: the intent or purpose first, then the table name, the column names,
+// and column hints only while room remains.
+func tableEmbedText(head, table string, columns, hints []string) string {
+	var b strings.Builder
+	n := 0
+	add := func(s string) bool {
+		r := utf8.RuneCountInString(s)
+		if n+r > maxEmbedRunes {
+			return false
+		}
+		b.WriteString(s)
+		n += r
+		return true
+	}
+	if head = strings.Join(strings.Fields(head), " "); head != "" {
+		if !add(head) {
+			return string([]rune(head)[:maxEmbedRunes])
+		}
+		add("\n")
+	}
+	add("Table: " + table)
+	if len(columns) > 0 && add("\nColumns: ") {
+		for i, c := range columns {
+			sep := ""
+			if i > 0 {
+				sep = ", "
+			}
+			if !add(sep + c) {
+				break
+			}
+		}
+	}
+	if len(hints) > 0 && add("\nColumn notes:") {
+		for _, h := range hints {
+			if !add("\n- " + strings.Join(strings.Fields(h), " ")) {
+				break
+			}
+		}
+	}
+	return b.String()
+}
+
+// reembedWithPurposes embeds again, with the purpose the folder's LLM pass
+// wrote (purpose, table name, column names; at most maxEmbedRunes runes),
+// every table of the store that has such a purpose. It changes only
+// embeddings and returns how many tables it embedded.
+func reembedWithPurposes(store db.Store, folderDir string, embedder llm.Client, embeddingModel string) (int, error) {
+	purposes, err := folder.ReadPurposes(&folder.DirFS{Root: folderDir})
+	if err != nil {
+		return 0, err
+	}
+	if len(purposes) == 0 {
+		return 0, nil
+	}
+	tables, err := store.GetTables()
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, t := range tables {
+		p := purposes[t.TableName]
+		if p == "" {
+			continue
+		}
+		names := make([]string, 0, len(t.Columns))
+		for _, c := range t.Columns {
+			names = append(names, c.Name)
+		}
+		vec, err := embedder.Embed(embeddingModel, tableEmbedText(p, t.TableName, names, nil))
+		if err != nil {
+			return n, fmt.Errorf("embed %s: %w", t.TableName, err)
+		}
+		if err := store.SaveEmbedding(t.TableName, vec); err != nil {
+			return n, fmt.Errorf("save embedding %s: %w", t.TableName, err)
+		}
+		n++
+	}
+	return n, nil
+}
+
 // birdFolderPath is the schema folder of a cached store:
 // <workDir>/<dbID>-<hash>.folder next to <dbID>-<hash>.meta.db.
 func birdFolderPath(metaPath string) string {
@@ -196,15 +275,25 @@ func birdFolderPath(metaPath string) string {
 // it writes a missing folder, rewrites only what changed in a stale one, and
 // leaves a current one, LLM-written text included, as it is. A folder
 // compiled under another privacy mode is re-rendered under this one.
+// BIRD and Spider 2.0-Lite folders keep foreign-key areas (areas "fk").
 func prepareBirdFolder(store folder.TableSource, metaPath, dbID, privacy string, log *slog.Logger) (string, error) {
+	dir, _, err := compileBenchFolder(store, metaPath, folder.Options{Database: dbID, Privacy: privacy, Areas: folder.AreasFK}, log)
+	return dir, err
+}
+
+// compileBenchFolder compiles the schema folder next to a cached store with
+// the given options and returns its path and the compile result.
+func compileBenchFolder(store folder.TableSource, metaPath string, opt folder.Options, log *slog.Logger) (string, *folder.Result, error) {
 	dir := birdFolderPath(metaPath)
-	res, err := folder.Compile(context.Background(), store, &folder.DirFS{Root: dir}, folder.Options{Database: dbID, Privacy: privacy})
+	res, err := folder.Compile(context.Background(), store, &folder.DirFS{Root: dir}, opt)
 	if err != nil {
-		return "", fmt.Errorf("compile schema folder of %s: %w", dbID, err)
+		return "", nil, fmt.Errorf("compile schema folder of %s: %w", opt.Database, err)
 	}
-	log.Info("BIRD schema folder ready", "db", dbID, "path", dir, "written", res.Written, "unchanged", res.Unchanged,
-		"tables", res.Tables, "areas", res.Areas, "map_tokens", res.RootTokens)
-	return dir, nil
+	if !opt.DryRun {
+		log.Info("schema folder ready", "db", opt.Database, "path", dir, "written", res.Written, "unchanged", res.Unchanged,
+			"tables", res.Tables, "areas", res.Areas, "areas_mode", res.AreasMode, "map_tokens", res.RootTokens)
+	}
+	return dir, res, nil
 }
 
 // ensureBirdProfiles adds or remakes the column profiles of a cached store

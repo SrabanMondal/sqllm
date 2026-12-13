@@ -7,6 +7,7 @@ import (
 
 	"github.com/SrabanMondal/text2sql/internal/cli"
 	"github.com/SrabanMondal/text2sql/internal/config"
+	"github.com/SrabanMondal/text2sql/internal/llm"
 )
 
 func main() {
@@ -17,7 +18,11 @@ func main() {
 		loadEnv(filepath.Join(filepath.Dir(exe), ".env"))
 	}
 
-	if err := cli.NewRootCommand().Execute(); err != nil {
+	err := cli.NewRootCommand().Execute()
+	// Stop any local embedding server sqllm started (on Windows it would
+	// also die with this process; this keeps the exit tidy everywhere).
+	llm.StopEmbeddingServers()
+	if err != nil {
 		os.Exit(1)
 	}
 }

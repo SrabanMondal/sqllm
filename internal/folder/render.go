@@ -53,10 +53,11 @@ func (c *compiler) purposeOf(name string) (string, bool) {
 }
 
 // storedDescription is the table's stored intent, unless it is sqllm's
-// placeholder ("Table x with 5 columns"), which says nothing.
+// placeholder ("Table x with 5 columns", also with ", covering: …" column
+// snippets after it, as bench stores write), which is no description.
 func storedDescription(t db.TableSchema) string {
 	d := oneLine(t.Intent)
-	if d == "" || d == fmt.Sprintf("Table %s with %d columns", t.TableName, len(t.Columns)) {
+	if d == "" || strings.HasPrefix(d, oneLine(fmt.Sprintf("Table %s with %d columns", t.TableName, len(t.Columns)))) {
 		return ""
 	}
 	return d
@@ -90,8 +91,16 @@ func (c *compiler) renderReadme() string {
 			multi++
 		}
 	}
-	fmt.Fprintf(&b, "%s in %s (%d multi-table, %d single-table). An area is a set of tables linked by foreign keys; each area is a folder.\n\n",
-		plural(len(c.m.Names), "table"), plural(len(c.m.Areas), "area"), multi, single)
+	how := "An area is a set of tables linked by foreign keys; each area is a folder."
+	switch {
+	case c.grouped():
+		how = "This schema has few foreign keys, so an area is a group of related tables chosen by the LLM pass; each area is a folder."
+	case c.llmMode():
+		how = "This schema has few foreign keys and its areas are not grouped yet (the LLM pass, `sqllm compile --llm`, groups them); " +
+			"until then an area is a set of tables linked by foreign keys; each area is a folder."
+	}
+	fmt.Fprintf(&b, "%s in %s (%d multi-table, %d single-table). %s\n\n",
+		plural(len(c.m.Names), "table"), plural(len(c.m.Areas), "area"), multi, single, how)
 	b.WriteString("Files: `_areas.md` (every area and its tables), `_joins.md` (foreign keys and join paths), `_glossary.md` (codes and terms). ")
 	b.WriteString("A multi-table area has `<area>/_area.md`; every table has `<area>/<table>.md`.\n\n")
 	b.WriteString("## Areas\n\n")
@@ -113,6 +122,28 @@ func (c *compiler) renderReadme() string {
 			continue
 		}
 		name, summary := c.areaTitle(a)
+		if c.grouped() {
+			// LLM areas: a shorter line, and the description shares the
+			// budget evenly so every area fits on the map.
+			line := fmt.Sprintf("- %s/ (%d tables): ", a.Slug, len(a.Tables))
+			room := budget/max(multi, 1) - utf8.RuneCountInString(line) - 1
+			desc := name
+			if summary != "" {
+				desc += ": " + summary
+			}
+			if l := a.copyLabel(); l != "" {
+				desc = l + ". " + desc
+			}
+			line += clipRunes(desc, min(max(room, 24), 110)) + "\n"
+			n := utf8.RuneCountInString(line)
+			if used+n > budget {
+				break
+			}
+			used += n
+			lines = append(lines, line)
+			shownMulti++
+			continue
+		}
 		desc := c.deterministicSummary(a, 90)
 		if name != "" {
 			desc = name
@@ -239,6 +270,21 @@ func (c *compiler) renderJoins() string {
 			if total > len(paths) {
 				fmt.Fprintf(&b, "- +%d more pairs; follow the edges above\n", total-len(paths))
 			}
+		}
+	}
+	if c.grouped() {
+		// LLM areas need not follow foreign keys: list the ones that cross.
+		var cross []string
+		for _, n := range c.m.Names {
+			for _, e := range c.m.Tables[n].Out {
+				if c.m.Tables[e.To].Area != c.m.Tables[n].Area {
+					cross = append(cross, fmt.Sprintf("- %s (%s/ → %s/)", e, c.m.Tables[n].Area.Slug, c.m.Tables[e.To].Area.Slug))
+				}
+			}
+		}
+		if len(cross) > 0 {
+			found = true
+			b.WriteString("\n## Between areas\n\n" + strings.Join(cross, "\n") + "\n")
 		}
 	}
 	if !found {
@@ -407,6 +453,9 @@ func (c *compiler) renderArea(a *area) string {
 	if l := a.copyLabel(); l != "" {
 		fmt.Fprintf(&b, "**%s.** Original area: [%s/](../%s/_area.md).\n\n", l, a.CopyOf.Slug, a.CopyOf.Slug)
 	}
+	if c.grouped() {
+		return c.renderGroupedArea(&b, a)
+	}
 	fmt.Fprintf(&b, "%d tables linked by %d foreign keys. ", len(a.Tables), len(a.Edges))
 	keys := append([]string(nil), a.Tables...)
 	sort.SliceStable(keys, func(i, j int) bool { return c.m.Tables[keys[i]].Degree > c.m.Tables[keys[j]].Degree })
@@ -438,6 +487,73 @@ func (c *compiler) renderArea(a *area) string {
 	return b.String()
 }
 
+// keyTables lists up to three members with foreign-key links, most first.
+func (c *compiler) keyTables(a *area) []string {
+	keys := append([]string(nil), a.Tables...)
+	sort.SliceStable(keys, func(i, j int) bool { return c.m.Tables[keys[i]].Degree > c.m.Tables[keys[j]].Degree })
+	var key []string
+	for _, k := range keys {
+		if len(key) == 3 || c.m.Tables[k].Degree == 0 {
+			break
+		}
+		d := c.m.Tables[k].Degree
+		unit := "links"
+		if d == 1 {
+			unit = "link"
+		}
+		key = append(key, fmt.Sprintf("%s (%d %s)", k, d, unit))
+	}
+	return key
+}
+
+// renderGroupedArea is the rest of an area page for an LLM-grouped area: a
+// family is listed once, with links to its first and last tables.
+func (c *compiler) renderGroupedArea(b *strings.Builder, a *area) string {
+	fmt.Fprintf(b, "%d tables grouped by the LLM pass; %d foreign keys inside.", len(a.Tables), len(a.Edges))
+	if key := c.keyTables(a); len(key) > 0 {
+		b.WriteString(" Key tables: " + strings.Join(key, ", ") + ".")
+	}
+	b.WriteString("\n\n## Tables\n\n")
+	done := map[*family]bool{}
+	for _, t := range a.Tables {
+		f := c.famOf[t]
+		if f != nil && done[f] {
+			continue
+		}
+		var line string
+		if f != nil {
+			done[f] = true
+			in := 0
+			for _, m := range f.Members {
+				if c.m.Tables[m].Area == a {
+					in++
+				}
+			}
+			first, last := f.Members[0], f.Members[len(f.Members)-1]
+			line = fmt.Sprintf("- %s: family of %d tables with the same columns, [%s](%s) … [%s](%s)", mdText(f.Pattern), in,
+				mdText(first), path.Base(c.m.Tables[first].File), mdText(last), path.Base(c.m.Tables[last].File))
+			if c.m.Tables[first].Area != a || c.m.Tables[last].Area != a {
+				line = fmt.Sprintf("- %s: family of %d tables with the same columns (%d here), first [%s](%s)", mdText(f.Pattern), len(f.Members), in,
+					mdText(t), path.Base(c.m.Tables[t].File))
+			}
+		} else {
+			line = fmt.Sprintf("- [%s](%s)", mdText(t), path.Base(c.m.Tables[t].File))
+		}
+		if p, _ := c.purposeOf(t); p != "" {
+			line += ": " + clipRunes(p, 120)
+		}
+		b.WriteString(line + "\n")
+	}
+	if len(a.Edges) > 0 {
+		b.WriteString("\n## Joins\n\n")
+		for _, e := range a.Edges {
+			b.WriteString("- " + e.String() + "\n")
+		}
+		fmt.Fprintf(b, "\nJoin paths between tables that are not linked directly: `_joins.md`, section %s.\n", a.Slug)
+	}
+	return b.String()
+}
+
 func (c *compiler) renderTable(name string) string {
 	ti := c.m.Tables[name]
 	t := ti.T
@@ -461,6 +577,10 @@ func (c *compiler) renderTable(name string) string {
 		b.WriteString("\n")
 	} else {
 		b.WriteString("Purpose: no description stored.\n")
+	}
+	if f := c.famOf[name]; f != nil {
+		fmt.Fprintf(&b, "Family: one of %d tables %s with the same columns (first %s, last %s).\n",
+			len(f.Members), oneLine(f.Pattern), oneLine(f.Members[0]), oneLine(f.Members[len(f.Members)-1]))
 	}
 
 	b.WriteString("\n## Columns\n\n| Column | Type | Null | Key | Description | Data |\n|---|---|---|---|---|---|\n")

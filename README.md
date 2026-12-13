@@ -211,7 +211,8 @@ Each profile points at one database. Create one interactively with `sqllm init`,
 write `~/.sqllm/profiles/<name>.yaml` yourself and select it with
 `sqllm profile use <name>`. Chat and embeddings are configured separately.
 
-Claude through Anthropic's API, with embeddings from a local Ollama:
+Claude through Anthropic's API, with embeddings from a local llama.cpp server that sqllm
+starts itself:
 
 ```yaml
 name: shop
@@ -222,8 +223,12 @@ anthropic:
   effort: ""                       # "", low, medium, high, xhigh or max
 embedding:
   provider: openai                 # any OpenAI-compatible /embeddings endpoint
-  base_url: http://localhost:11434/v1
-  api_key_env: ""                  # empty: send no key (local Ollama)
+  base_url: http://127.0.0.1:8081/v1
+  api_key_env: ""                  # empty: send no key (local server)
+  server:                          # optional: sqllm starts it on first use, stops it at exit
+    command: C:\tools\llama.cpp\llama-server.exe
+    model: C:\tools\models\qwen3-embedding-0.6b.gguf
+    # args: ["--pooling", "last", "-c", "8192"]   # the default
 models:
   intent: claude-haiku-5-5
   sql: claude-haiku-5-5
@@ -269,8 +274,15 @@ pricing:
     cached_input_per_mtok: <USD>   # optional
 ```
 
-For SQLite, use a file path as `database_url`, for example `file:shop.db`. With Ollama,
-pull the embedding model first: `ollama pull qwen3-embedding:0.6b`.
+For SQLite, use a file path as `database_url`, for example `file:shop.db`.
+
+Local embeddings: download llama.cpp's `llama-server` (the CPU build from its GitHub
+releases) and the `qwen3-embedding-0.6b` GGUF model. With `embedding.server` set, sqllm
+checks `base_url`'s `/health` before its first embedding: a server already answering is
+used as it is; otherwise sqllm starts `llama-server --embedding` with the model, waits
+until it is ready, and stops it when sqllm exits (on Windows it also dies if sqllm is
+killed). Its output goes to `~/.sqllm/logs/embedding-server.log`. Without `server`, run
+any OpenAI-compatible embedding server yourself (Ollama, llama.cpp, vLLM) at `base_url`.
 
 ### Use
 

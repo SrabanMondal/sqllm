@@ -164,7 +164,10 @@ outer:
 	return false
 }
 
-func findSimilar(m *model) {
+// findSimilar notes similar tables. Tables in skip are left out: the
+// non-representative members of families (llm area mode), which would
+// otherwise be compared pairwise, thousands of times for a big family.
+func findSimilar(m *model, skip map[string]bool) {
 	type entry struct {
 		name string
 		toks []string
@@ -173,6 +176,9 @@ func findSimilar(m *model) {
 	var entries []entry
 	byToken := map[string][]int{} // stemmed token -> entries holding it
 	for _, n := range m.Names {
+		if skip[n] {
+			continue
+		}
 		toks := nameTokens(n)
 		if len(toks) == 0 {
 			continue

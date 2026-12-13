@@ -26,6 +26,8 @@ const defaultEstimateModel = "claude-haiku-5-5"
 type compileFlags struct {
 	profile, metadata, name, out, privacy, model string
 	llm, batch, dryRun                           bool
+	areas                                        string
+	regroup                                      bool
 }
 
 func newCompileCommand() *cobra.Command {
@@ -58,6 +60,8 @@ bird-eval store); the store is opened read-only.`,
 	cmd.Flags().BoolVar(&f.batch, "batch", true, "send the LLM pass as one batch when the provider supports it (half price)")
 	cmd.Flags().BoolVar(&f.dryRun, "dry-run", false, "print the LLM pass estimate and write nothing")
 	cmd.Flags().StringVar(&f.model, "model", "", "model for the LLM pass (default: the profile's intent model)")
+	cmd.Flags().StringVar(&f.areas, "areas", "auto", "how tables form areas: fk (foreign-key components), llm (groups chosen by the LLM pass; foreign-key areas until it runs) or auto (llm when under 20% of the tables sit in multi-table foreign-key areas)")
+	cmd.Flags().BoolVar(&f.regroup, "regroup", false, "with --llm in llm area mode: group the tables again instead of reusing the saved grouping")
 	return cmd
 }
 
@@ -148,6 +152,11 @@ func runCompile(ctx context.Context, w io.Writer, f compileFlags) error {
 	// Without a client, assume batch support for Claude models (the only
 	// provider with batches today).
 	opt.Batch = f.batch && strings.HasPrefix(model, "claude-") && (rt == nil || rt.Provider == "anthropic")
+	areas, err := folder.ParseAreasMode(f.areas)
+	if err != nil {
+		return err
+	}
+	opt.Areas, opt.Regroup = areas, f.regroup
 	if f.llm && !f.dryRun {
 		client, err := llm.NewClient(rt.ClientConfig(model, folder.DescribeSystemPrompt, &http.Client{Timeout: 180 * time.Second}, log))
 		if err != nil {
@@ -171,6 +180,16 @@ func runCompile(ctx context.Context, w io.Writer, f compileFlags) error {
 
 	fmt.Fprintf(w, "Database %s: %d tables, %d areas (%d multi-table, %d single-table)\n",
 		f.name, res.Tables, res.Areas, res.MultiAreas, res.SingleAreas)
+	if res.AreasMode == folder.AreasLLM {
+		state := "grouped by the LLM pass"
+		switch {
+		case !res.Grouped:
+			state = "not grouped yet (foreign-key areas until --llm runs)"
+		case res.GroupingStale:
+			state = "grouped by the LLM pass for an earlier table set (new tables in unassigned/; --llm --regroup to redo)"
+		}
+		fmt.Fprintf(w, "Areas: llm mode, %s; %d table families\n", state, res.Families)
+	}
 	if f.llm || f.dryRun {
 		e := res.LLM
 		mode := "one call each"
@@ -183,6 +202,10 @@ func runCompile(ctx context.Context, w io.Writer, f compileFlags) error {
 		}
 		fmt.Fprintf(w, "LLM pass: %d requests (%s), ~%d input + ~%d output tokens, %s with %s\n",
 			e.Requests, mode, e.InputTokens, e.OutputTokens, price, e.Model)
+		if g := res.LLMGrouping; g.Requests > 0 {
+			fmt.Fprintf(w, "  of which grouping: %d requests, ~%d input + ~%d output tokens, about $%.4f (a second batch, after the purposes)\n",
+				g.Requests, g.InputTokens, g.OutputTokens, g.CostUSD)
+		}
 	}
 	if f.dryRun {
 		fmt.Fprintf(w, "Dry run: nothing written. README.md would be ~%d tokens. Folder: %s\n", res.RootTokens, outDir)

@@ -17,6 +17,7 @@ import (
 	"github.com/SrabanMondal/text2sql/internal/bench"
 	"github.com/SrabanMondal/text2sql/internal/config"
 	"github.com/SrabanMondal/text2sql/internal/db"
+	"github.com/SrabanMondal/text2sql/internal/folder"
 	"github.com/SrabanMondal/text2sql/internal/llm"
 	runtimecfg "github.com/SrabanMondal/text2sql/internal/runtime"
 	"github.com/lmittmann/tint"
@@ -58,7 +59,15 @@ type birdCaseResult struct {
 	CostUSD          float64  `json:"cost_usd"`
 	Batched          bool     `json:"batched,omitempty"`
 	Checks           []string `json:"checks,omitempty"` // agent result checks that fired, then "changed"/"unchanged"
-	FinishedAt       string   `json:"finished_at"`
+	// Table finding (spider2-snow): the gold tables of the task's own
+	// database, the tables the predicted SQL reads, recall and precision of
+	// those, and the share of gold tables the routed start context held.
+	GoldTables     []string `json:"gold_tables,omitempty"`
+	PredTables     []string `json:"pred_tables,omitempty"`
+	TableRecall    *float64 `json:"table_recall,omitempty"`
+	TablePrecision *float64 `json:"table_precision,omitempty"`
+	ContextRecall  *float64 `json:"context_recall,omitempty"`
+	FinishedAt     string   `json:"finished_at"`
 }
 
 func (r birdCaseResult) key() string {
@@ -153,6 +162,13 @@ type birdEvalOptions struct {
 	// folder of the Spider2 repository; --db-root then holds <db>/<db>.sqlite.
 	Dataset     string
 	Spider2Root string
+	// spider2-snow only. PrepareOnly builds samples, stores and folders (no
+	// LLM), prints a summary per database and stops before the eval.
+	// FolderLLM runs the folder LLM pass (purposes and grouping, batch) for
+	// each database before the eval, within --budget-usd, then re-embeds the
+	// tables with their purposes.
+	PrepareOnly bool
+	FolderLLM   bool
 }
 
 // dataset builds the benchmark adapter the options name.
@@ -168,16 +184,54 @@ func (o birdEvalOptions) dataset() (bench.Dataset, error) {
 			return nil, fmt.Errorf("--spider2-root is required for spider2-lite")
 		}
 		return bench.Spider2Lite{Root: o.Spider2Root, DBRoot: o.DBRoot}, nil
+	case "spider2-snow":
+		if strings.TrimSpace(o.Spider2Root) == "" {
+			return nil, fmt.Errorf("--spider2-root (the spider2-snow folder) is required for spider2-snow")
+		}
+		gold := filepath.Join(o.Spider2Root, "..", "methods", "gold-tables", "spider2-snow-gold-tables.jsonl")
+		return bench.Spider2Snow{Root: o.Spider2Root, GoldTablesPath: gold, DBRoot: o.DBRoot}, nil
 	}
-	return nil, fmt.Errorf("unknown --dataset %q (bird, spider2-lite)", o.Dataset)
+	return nil, fmt.Errorf("unknown --dataset %q (bird, spider2-lite, spider2-snow)", o.Dataset)
 }
 
 // caseLabel is how a question is shown in progress lines and the ledger.
 func caseLabel(ds bench.Dataset, q bench.Question) string {
-	if _, ok := ds.(bench.Spider2Lite); ok {
+	switch ds.(type) {
+	case bench.Spider2Lite:
 		return bench.Spider2InstanceID(q.ID)
+	case bench.Spider2Snow:
+		return bench.SnowInstanceID(q.ID)
 	}
 	return "q" + q.ID
+}
+
+// tableScores is recall and precision of pred against gold (both lower-cased).
+func tableScores(gold, pred []string) (recall, precision float64) {
+	g := map[string]bool{}
+	for _, t := range gold {
+		g[t] = true
+	}
+	hit := 0
+	for _, t := range pred {
+		if g[t] {
+			hit++
+		}
+	}
+	if len(gold) > 0 {
+		recall = float64(hit) / float64(len(gold))
+	}
+	if len(pred) > 0 {
+		precision = float64(hit) / float64(len(pred))
+	}
+	return recall, precision
+}
+
+func lowerAll(in []string) []string {
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[i] = strings.ToLower(s)
+	}
+	return out
 }
 
 func newBirdEvalCommand() *cobra.Command {
@@ -249,6 +303,8 @@ excluded from accuracy instead of being counted as wrong answers.`,
 	cmd.Flags().BoolVar(&opts.Agent.SQLGuide, "sql-guide", false, "agent mode, experiment: add a short SQL crash course (NULLs, joins, ties, SQLite traps, checking) to the system prompt")
 	cmd.Flags().StringVar(&opts.Dataset, "dataset", "bird", "Benchmark: bird (BIRD Mini-Dev, --questions) or spider2-lite (its 135 SQLite tasks, --spider2-root; --db-root holds <db>/<db>.sqlite; scored with the official Spider 2.0 rules)")
 	cmd.Flags().StringVar(&opts.Spider2Root, "spider2-root", "", "spider2-lite folder of the Spider2 repository (spider2-lite.jsonl, evaluation_suite/gold, resource/documents)")
+	cmd.Flags().BoolVar(&opts.PrepareOnly, "prepare-only", false, "spider2-snow: build the sample copies, stores (schema, profiles, embeddings) and schema folders (no LLM), print a summary per database, and stop before the eval")
+	cmd.Flags().BoolVar(&opts.FolderLLM, "folder-llm", false, "spider2-snow, paid: before the eval, run the folder LLM pass (table purposes, then area grouping; batch) for each database within --budget-usd, record it in the spend ledger, and re-embed the tables with their purposes")
 	_ = cmd.MarkFlagRequired("db-root")
 	return cmd
 }
@@ -282,9 +338,32 @@ func runBirdEval(opts birdEvalOptions) error {
 		return err
 	}
 	spider2, isSpider2 := ds.(bench.Spider2Lite)
+	snow, isSnow := ds.(bench.Spider2Snow)
 	questions, err := selectBirdQuestions(ds, opts)
 	if err != nil {
 		return err
+	}
+	if isSnow {
+		// Local sample copies of the Snowflake databases, built once from
+		// the metadata ($0).
+		built := map[string]bool{}
+		for _, q := range questions {
+			if built[q.DBID] {
+				continue
+			}
+			built[q.DBID] = true
+			n, err := snow.BuildSnowSample(q.DBID)
+			if err != nil {
+				return err
+			}
+			if n >= 0 {
+				fmt.Printf("Built sample copy of %s: %d tables\n", q.DBID, n)
+			}
+		}
+	}
+
+	if (opts.PrepareOnly || opts.FolderLLM) && !isSnow {
+		return fmt.Errorf("--prepare-only and --folder-llm work with --dataset spider2-snow only")
 	}
 
 	done, err := readBirdResults(opts.OutPath)
@@ -297,12 +376,6 @@ func runBirdEval(opts birdEvalOptions) error {
 			doneKeys[r.key()] = true
 		}
 	}
-
-	out, err := os.OpenFile(opts.OutPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
-	if err != nil {
-		return fmt.Errorf("open results file: %w", err)
-	}
-	defer out.Close()
 
 	httpClient := &http.Client{Timeout: 180 * time.Second}
 	askClient, err := llm.NewClient(rt.ClientConfig(rt.Models.SQL, llm.AskSystemPrompt, httpClient, log))
@@ -318,10 +391,6 @@ func runBirdEval(opts birdEvalOptions) error {
 		return err
 	}
 
-	total := len(questions) * len(opts.Modes)
-	fmt.Printf("BIRD eval: %d questions x %d modes = %d cases (model %s, evidence=%t, already done %d)\n",
-		len(questions), len(opts.Modes), total, rt.Models.SQL, opts.Evidence, countDone(questions, opts, rt.Models.SQL, doneKeys))
-
 	ledgerPath := opts.LedgerPath
 	if ledgerPath == "" {
 		ledgerPath = filepath.Join(filepath.Dir(opts.OutPath), "spend-ledger.jsonl")
@@ -331,13 +400,46 @@ func runBirdEval(opts birdEvalOptions) error {
 		return err
 	}
 	guard := budgetGuard{budget: opts.BudgetUSD, atStart: spentBefore, sessionUSD: llm.CostUSD}
-	if opts.BudgetUSD > 0 {
-		fmt.Printf("Budget: $%.3f of $%.2f already spent (ledger %s)\n", spentBefore, opts.BudgetUSD, ledgerPath)
-		if !guard.allow(0.01) {
-			return fmt.Errorf("budget reached: $%.3f of $%.2f spent; raise --budget-usd to continue", spentBefore, opts.BudgetUSD)
+	runName := filepath.Base(opts.OutPath)
+
+	if opts.PrepareOnly || opts.FolderLLM {
+		prep := &benchPrepare{ds: ds, dbIDs: questionDBs(questions), workDir: opts.WorkDir, privacy: opts.Privacy,
+			embedder: askClient, embeddingModel: rt.Models.Embedding, log: log, w: os.Stdout,
+			ledgerPath: ledgerPath, runName: runName, guard: guard, sessionCost: llm.CostUSD}
+		if opts.FolderLLM {
+			model := rt.Models.Intent
+			if model == "" {
+				model = rt.Models.SQL
+			}
+			prep.describer, prep.batch, err = newFolderDescriber(rt.ClientConfig(model, folder.DescribeSystemPrompt, httpClient, log), model, log)
+			if err != nil {
+				return err
+			}
+			prep.model = model
+		}
+		if err := prep.run(); err != nil {
+			return err
+		}
+		if opts.PrepareOnly {
+			return nil
 		}
 	}
-	runName := filepath.Base(opts.OutPath)
+
+	out, err := os.OpenFile(opts.OutPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		return fmt.Errorf("open results file: %w", err)
+	}
+	defer out.Close()
+
+	total := len(questions) * len(opts.Modes)
+	fmt.Printf("BIRD eval: %d questions x %d modes = %d cases (model %s, evidence=%t, already done %d)\n",
+		len(questions), len(opts.Modes), total, rt.Models.SQL, opts.Evidence, countDone(questions, opts, rt.Models.SQL, doneKeys))
+	if opts.BudgetUSD > 0 {
+		fmt.Printf("Budget: $%.3f of $%.2f already spent (ledger %s)\n", guard.spent(), opts.BudgetUSD, ledgerPath)
+		if !guard.allow(0.01) {
+			return fmt.Errorf("budget reached: $%.3f of $%.2f spent; raise --budget-usd to continue", guard.spent(), opts.BudgetUSD)
+		}
+	}
 
 	// Batch path: every pending full_schema question goes out as one Message
 	// Batch before the per-question loop; the loop then repairs and scores.
@@ -429,7 +531,15 @@ func runBirdEval(opts birdEvalOptions) error {
 
 		agentOpts := opts.Agent
 		if opts.Folder && containsMode(opts.Modes, AskModeAgent) {
-			dir, err := prepareBirdFolder(store, benchStorePath(opts.WorkDir, dbID, sqlitePath), dbID, opts.Privacy, log)
+			metaPath := benchStorePath(opts.WorkDir, dbID, sqlitePath)
+			var dir string
+			if isSnow {
+				// Spider 2.0-Snow has almost no foreign keys: auto area mode
+				// (LLM grouping once --folder-llm has run).
+				dir, _, err = compileBenchFolder(store, metaPath, folder.Options{Database: dbID, Privacy: opts.Privacy, Areas: folder.AreasAuto}, log)
+			} else {
+				dir, err = prepareBirdFolder(store, metaPath, dbID, opts.Privacy, log)
+			}
 			if err != nil {
 				_ = target.Close()
 				cleanup()
@@ -443,6 +553,7 @@ func runBirdEval(opts birdEvalOptions) error {
 			var goldErr error
 			goldRun := false
 			var spider2Gold bench.Spider2Gold
+			var snowGold []string
 
 			for _, mode := range opts.Modes {
 				caseNo++
@@ -477,7 +588,12 @@ func runBirdEval(opts birdEvalOptions) error {
 				}
 
 				if !goldRun {
-					if isSpider2 {
+					if isSnow {
+						snowGold, _, goldErr = snow.GoldTables(q)
+						if goldErr == nil && len(snowGold) == 0 {
+							goldErr = fmt.Errorf("every gold table is in another database")
+						}
+					} else if isSpider2 {
 						spider2Gold, goldErr = spider2.Gold(q.ID)
 					} else {
 						gold, goldErr = bench.RowSet(target, q.GoldSQL, opts.QueryTimeout)
@@ -575,6 +691,33 @@ func runBirdEval(opts birdEvalOptions) error {
 				case runErr != nil:
 					res.Status = birdIncorrect
 					res.Error = runErr.Error()
+				case isSnow:
+					// Table finding: correct when the SQL reads every gold
+					// table of the task's database (extra tables allowed;
+					// precision is recorded).
+					res.GoldTables = snowGold
+					if len(res.RetrievedTables) > 0 {
+						cr, _ := tableScores(snowGold, lowerAll(res.RetrievedTables))
+						res.ContextRecall = &cr
+					}
+					pred, fromText, tErr := bench.SnowTablesRead(sqlitePath, res.PredSQL)
+					if tErr != nil {
+						res.Status = birdIncorrect
+						res.Error = "reading tables of the predicted SQL: " + tErr.Error()
+						break
+					}
+					res.PredTables = pred
+					rec, prec := tableScores(snowGold, pred)
+					res.TableRecall, res.TablePrecision = &rec, &prec
+					if rec == 1 {
+						res.Status = birdCorrect
+					} else {
+						res.Status = birdIncorrect
+						res.Error = fmt.Sprintf("table recall %.2f (%d gold tables)", rec, len(snowGold))
+					}
+					if fromText {
+						res.Error = strings.TrimSpace(res.Error + "; tables found by name (SQL did not prepare)")
+					}
 				case isSpider2:
 					ok, detail, predErr, scoreErr := bench.ScoreSpider2(sqlitePath, res.PredSQL, spider2Gold, opts.QueryTimeout)
 					switch {
@@ -657,6 +800,19 @@ func selectBirdQuestions(ds bench.Dataset, opts birdEvalOptions) ([]bench.Questi
 		return nil, fmt.Errorf("no questions selected")
 	}
 	return questions, nil
+}
+
+// questionDBs lists the databases of the questions, in first-seen order.
+func questionDBs(qs []bench.Question) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, q := range qs {
+		if !seen[q.DBID] {
+			seen[q.DBID] = true
+			out = append(out, q.DBID)
+		}
+	}
+	return out
 }
 
 func containsMode(modes []AskPipelineMode, m AskPipelineMode) bool {
