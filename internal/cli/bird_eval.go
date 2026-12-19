@@ -298,7 +298,7 @@ excluded from accuracy instead of being counted as wrong answers.`,
 	cmd.Flags().Float64Var(&opts.Agent.MaxCostUSD, "agent-budget-usd", DefaultAgentMaxCostUSD, "agent mode: cost budget per question in USD (the model is told to submit at 80%)")
 	cmd.Flags().DurationVar(&opts.Agent.MaxWall, "agent-timeout", DefaultAgentMaxWall, "agent mode: wall-time budget per question")
 	cmd.Flags().BoolVar(&resultChecks, "result-checks", true, "agent mode: check submit_sql results (empty, NULL group, all-NULL column) and ask the model to re-check, at most 2 rounds")
-	cmd.Flags().BoolVar(&opts.Folder, "folder", false, "agent mode: add the schema folder (map in context, ls/read/grep/search tools); each database's folder sits next to its store as <db>-<hash>.folder and is compiled without the LLM pass ($0) when missing or stale")
+	cmd.Flags().BoolVar(&opts.Folder, "folder", false, "agent mode, experimental: add the schema folder (map in context, ls/read/grep/search tools); each database's folder sits next to its store as <db>-<hash>.folder and is compiled without the LLM pass ($0) when missing or stale")
 	cmd.Flags().BoolVar(&opts.Agent.FolderFirst, "folder-first", false, "agent mode, experiment: start from the folder map alone, with no routed tables in the first message (implies --folder)")
 	cmd.Flags().BoolVar(&opts.Agent.SQLGuide, "sql-guide", false, "agent mode, experiment: add a short SQL crash course (NULLs, joins, ties, SQLite traps, checking) to the system prompt")
 	cmd.Flags().StringVar(&opts.Dataset, "dataset", "bird", "Benchmark: bird (BIRD Mini-Dev, --questions) or spider2-lite (its 135 SQLite tasks, --spider2-root; --db-root holds <db>/<db>.sqlite; scored with the official Spider 2.0 rules)")

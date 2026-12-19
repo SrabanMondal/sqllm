@@ -34,7 +34,7 @@ func newCompileCommand() *cobra.Command {
 	var f compileFlags
 	cmd := &cobra.Command{
 		Use:   "compile",
-		Short: "Compile the schema into a folder of markdown an agent can navigate",
+		Short: "Experimental: compile the schema into a folder of markdown an agent can navigate",
 		Long: `Compiles the metadata store (after scan/enrich) into a folder: README.md (root
 map), _areas.md, _joins.md, _glossary.md, one folder per area (tables linked by
 foreign keys) and one page per table. Default location: ~/.sqllm/folders/<id>/,

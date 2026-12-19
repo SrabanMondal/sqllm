@@ -136,7 +136,7 @@ have no time limit unless --call-timeout is given.`,
 	f.DurationVar(&opts.CallTimeout, "call-timeout", DefaultCallTimeout, "Time limit of one model call; with --profiles a call past it moves to the next entry (single profile: only when set)")
 	f.IntVar(&opts.ChainRetries, "chain-retries", 0, "Retries of a busy provider in --profiles mode before moving on")
 	f.IntVar(&opts.MaxAttempts, "max-attempts", server.DefaultMaxAttempts, "Most --profiles entries tried for one question")
-	f.StringVar(&opts.Folder, "folder", "", "Schema folder made by 'sqllm compile': the agent gets its map and the ls/read/grep/search tools (off when empty)")
+	f.StringVar(&opts.Folder, "folder", "", "Experimental: schema folder made by 'sqllm compile': the agent gets its map and the ls/read/grep/search tools (off when empty)")
 	return cmd
 }
 

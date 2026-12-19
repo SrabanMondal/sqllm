@@ -113,7 +113,7 @@ func newAskCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&runFlag, "run", false, "Execute generated SQL on a read-only connection to the configured database")
 	cmd.Flags().StringVar(&modeFlag, "mode", string(DefaultAskMode), "Generation mode: "+strings.Join(AskModeNames(), ", "))
 	cmd.Flags().BoolVar(&profilesFlag, "profiles", true, "Show column profiles from scan (values, ranges, NULL shares) in the schema context of agent, routed and full_schema")
-	cmd.Flags().StringVar(&folderFlag, "folder", "", "agent mode: schema folder made by 'sqllm compile' (its map in context, ls/read/grep/search tools)")
+	cmd.Flags().StringVar(&folderFlag, "folder", "", "agent mode, experimental: schema folder made by 'sqllm compile' (its map in context, ls/read/grep/search tools)")
 
 	return cmd
 }

@@ -95,7 +95,7 @@ func promptProfileSetup(existing *config.Profile) (*config.Profile, error) {
 
 	embedBaseDefault := strings.TrimSpace(profile.Embedding.BaseURL)
 	if embedBaseDefault == "" || strings.ToLower(strings.TrimSpace(profile.Embedding.Provider)) == "ollama" {
-		embedBaseDefault = "http://localhost:11434/v1"
+		embedBaseDefault = "http://127.0.0.1:8081/v1" // llama.cpp's llama-server (see README, Local embeddings)
 	}
 	embedBase, err := promptRequired("OpenAI-compatible embeddings base URL", embedBaseDefault)
 	if err != nil {

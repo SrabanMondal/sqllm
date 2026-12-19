@@ -8,6 +8,31 @@ reads only: sqllm never writes to your database.
 It works with PostgreSQL and SQLite, and with Claude through Anthropic's API or any
 OpenAI-compatible endpoint.
 
+## At a glance
+
+- **Accuracy:** on all 500 BIRD Mini-Dev questions with Claude Haiku 5.5, the agent
+  scores **72.8%** on the original databases and **76.2%** when each database is padded
+  to about 1,000 tables. The BIRD leaderboard lists Haiku 5.5 at 59.6% (method not
+  stated). On the 135 SQLite tasks of Spider 2.0-Lite it scores **60.7%**, against 51.9%
+  for sending the whole schema (p ≈ 0.02).
+- **Finding the right tables among ~1,000:** the start context (about 18 tables) holds
+  every table the answer needs in 97.6% of questions; the final SQL's table recall is
+  96.0% at 97.4% precision. Most wrong answers are SQL logic, not missing tables.
+- **Cost:** about $0.0025 per question at ~1,000 tables, 18 to 37 times less than sending
+  the whole schema, and flat as the schema grows.
+- **Measured, not guessed:** every number has a dated record with the commit, command and
+  raw per-question results in [`records/`](records/README.md), including the ideas that
+  did not help (see [What did not help](#what-did-not-help)).
+
+```mermaid
+flowchart LR
+  Q[question] --> R[routed start context<br/>embeddings + name match, FK neighbours, 8k tokens]
+  R --> A[agent loop]
+  A <--> T[search_tables · describe_table · sample_values · run_query]
+  A --> S[submit_sql<br/>runs, checks the result]
+  S --> O[SQL + rows]
+```
+
 ## The problem
 
 To write a correct query, a model has to understand the database: which tables exist,
@@ -51,6 +76,58 @@ padded to about 1,000 tables each (see [How the benchmark is built](#how-the-ben
 
 Full numbers, per-database results and the cost breakdown are in the
 [record](records/2026-12-08-full500-agent.md).
+
+### Does it find the right tables?
+
+Execution accuracy says whether the answer was right. These metrics, computed from the
+same 500-question runs at no cost, say whether the agent found the right tables. "Gold
+tables" are the tables BIRD's gold query reads (2.33 per question on average).
+
+| | L0 (original) | L3 (~1,000 tables) |
+|---|---|---|
+| Tables in the start context (average) | 6.5 | 17.7 |
+| Start-context recall | 99.8% | **99.0%** |
+| Start context held every gold table | 99.4% | 97.6% |
+| Final SQL table recall / precision | 96.8% / 98.3% | **96.0% / 97.4%** |
+| Final SQL used exactly the gold tables | 89.2% | 87.2% |
+
+When the start context missed a needed table at L3, the agent still answered correctly in
+9 of 12 cases by finding it with its tools. So the remaining errors are mostly in the SQL
+logic (definitions, counting units, ties, near-miss numbers), which matches the failure
+reviews. [Record](records/2026-12-19-retrieval-metrics.md).
+
+### Spider 2.0-Lite: 135 SQLite tasks
+
+[Spider 2.0-Lite](https://github.com/xlang-ai/Spider2/tree/main/spider2-lite) is harder:
+long multi-step questions, some with a definition document. Its 135 SQLite tasks run
+locally (its BigQuery and Snowflake tasks need cloud accounts) and are scored here with a
+Go copy of the official scorer.
+
+| Approach | Accuracy | Cost per task |
+|---|---|---|
+| **agent** | **60.7%** (82/135) | $0.0023 |
+| full_schema (whole schema, one answer, batch) | 51.9% (70/135) | $0.0008 |
+
+The agent was right on 18 tasks the baseline missed, and wrong on 6 it got (p ≈ 0.023).
+These databases have 4 to 38 tables, so the gain comes from the agent checking values and
+queries before answering, not from table routing. The official leaderboard reports all 547
+Lite tasks together, so this is not comparable to it.
+[Record](records/2026-12-10-spider2-lite-full135.md).
+
+### What did not help
+
+Each idea was measured against a control on the same questions; none is on by default.
+
+| Idea | Result | Record |
+|---|---|---|
+| Result checks after `submit_sql` (empty result, NULL groups) | never fired on the 60-question set; no effect | [F.4](records/2026-12-08-f4-checks-folder.md) |
+| Schema folder on top of the agent | tools never called on BIRD; within noise | [F.4](records/2026-12-08-f4-checks-folder.md) |
+| Folder-first (start from a ~1.5k-token map) | 68.3% vs 71.7% at L3, within noise, 2 more turns | [F.5](records/2026-12-09-f5-folder-first.md) |
+| A short SQL crash course in the system prompt | 20/59 vs 24/59 on failed questions (control: rerun) | [F.6](records/2026-12-09-f6-sql-guide.md) |
+| High reasoning effort on failed Spider tasks | same 2/10 as default effort | not recorded (too small) |
+
+Rerunning failed questions with no change at all recovers about 40% of them by chance,
+which is why every test of a fix here has a control arm.
 
 ### What each part adds (60-question sample)
 
@@ -98,6 +175,8 @@ of each run, are in [`records/`](records/README.md):
 - [2026-12-07: column profiles and routed context](records/2026-12-07-phase1-profiles-routed.md)
 - [2026-12-07: agent with tools](records/2026-12-07-phase2-agent.md)
 - [2026-12-08: agent on all 500 questions](records/2026-12-08-full500-agent.md)
+- [2026-12-10: Spider 2.0-Lite, all 135 SQLite tasks](records/2026-12-10-spider2-lite-full135.md)
+- [2026-12-19: retrieval metrics of the 500-question runs](records/2026-12-19-retrieval-metrics.md)
 
 ## How the benchmark is built
 
@@ -164,6 +243,42 @@ minimum and maximum, and the most frequent values. `agent`, `routed` and
 retrieval-first pipeline (up to 5 turns of tool calls over semantic table search, with
 at most 4 tables in full and 8 in total). They are kept for comparison. The old names `full_agent`,
 `single_shot` and `no_agent` are still accepted.
+
+## Web demo (`sqllm serve`)
+
+`sqllm serve` puts the agent behind a small web page and an HTTP API
+(`POST /api/ask`, answered as a stream of events: context, tool calls, SQL, rows). It is
+built to be left running in public on free models:
+
+- **Guards:** a daily spend cap kept in a ledger file, a per-IP hourly limit, a
+  concurrency limit, a question length cap and a hard deadline per question.
+- **Provider chain:** `--profiles a,b,c` (entries may be `name@model`) tries free
+  providers in order and fails over fast on rate limits, quotas, timeouts and refusals.
+- **Replay:** `--record` saves answered questions; `--replay` serves them with no model,
+  database or key ($0), and `--fallback-replay` plays a recorded answer when every live
+  provider is busy.
+
+```sh
+sqllm serve --replay demo/california_schools-replay.json   # $0, no keys needed
+sqllm serve --profile <name>                               # live, one provider
+```
+
+`sqllm serve --help` lists every flag.
+
+## Experimental: schema folder
+
+`sqllm compile` turns the schema into a folder of markdown an agent can browse like a
+code repository: a map (`README.md`, at most 1,500 tokens), one folder per area, one page
+per table (columns, profiles, foreign keys, look-alike copies), join paths and a
+glossary. Areas follow the foreign-key graph; for schemas with few or no foreign keys, an
+optional LLM pass groups tables by topic and folds date-split tables (`ga_sessions_<YYYYMMDD>`)
+into one family. Hand-written notes in each file survive recompiles.
+
+It is off by default (`--folder`, `--folder-first`, `--areas` on `bird-eval`), because on
+BIRD it did not beat the agent (see [What did not help](#what-did-not-help)): routing
+already finds the tables. It is aimed at schemas too large for a routed start context to
+cover, such as Spider 2.0-Snow's (up to ~5,000 tables per database); a local table-finding
+test for those (`--dataset spider2-snow`, no warehouse needed) is built but not yet run.
 
 ## Privacy modes
 
@@ -374,8 +489,10 @@ history only; use `bird-eval` for real measurements.
 - `internal/db`: schema extraction and the local SQLite metadata store (tables,
   embeddings, column profiles, privacy modes).
 - `internal/profile`: column profiling and personal-data detection.
-- `internal/bench`: BIRD and Spider loaders, `bird-fetch`, the padded-level builder and
-  row-set scoring.
+- `internal/bench`: BIRD, Spider 1.0, Spider 2.0-Lite and Spider 2.0-Snow loaders,
+  `bird-fetch`, the padded-level builder, BIRD row-set scoring and the Spider 2.0 scorer.
+- `internal/folder`: the schema folder compiler (experimental).
+- `internal/server`: `sqllm serve`, its guards, provider chain and replay.
 - `internal/config`, `internal/runtime`: profiles, `.env` loading, and profile-to-runtime
   resolution.
 - `internal/service`: table operations for `list` and `search`.
