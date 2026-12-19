@@ -8,6 +8,12 @@ reads only: sqllm never writes to your database.
 It works with PostgreSQL and SQLite, and with Claude through Anthropic's API or any
 OpenAI-compatible endpoint.
 
+![sqllm demo: a question, the agent's steps, the SQL and the answer](docs/demo.gif)
+
+*The web demo (`sqllm serve`) answering a question over a 999-table database: it starts
+from 11 of the 999 tables, checks the real values of one column, tests the query, then
+submits it. Shown from a recorded live run on a free model.*
+
 ## At a glance
 
 - **Accuracy:** on all 500 BIRD Mini-Dev questions with Claude Haiku 5.5, the agent

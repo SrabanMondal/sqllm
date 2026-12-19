@@ -105,13 +105,6 @@ a { color: var(--accent); text-underline-offset: 0.15em; }
   font-variant-numeric: tabular-nums;
 }
 
-.replay-note {
-  margin-top: var(--space-1);
-  font-size: var(--step-1);
-  color: var(--muted);
-  border-left: 3px solid var(--line);
-  padding-left: var(--space-1);
-}
 
 main { margin-top: var(--space2); }
 
