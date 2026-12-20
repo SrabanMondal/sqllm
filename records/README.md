@@ -21,7 +21,7 @@ provider failed) are excluded from accuracy and counted separately.
 | 2026-12-09 | [SQL crash course on failed questions](2026-12-09-f6-sql-guide.md) | claude-haiku-5-5 | 60 L0 failures x 2 arms | rerun 40.7% vs +SQL guide 33.9% (p≈0.45, no gain) | — |
 | 2026-12-10 | [Spider 2.0-Lite SQLite tasks: first 10](2026-12-10-spider2-lite-agent.md) | claude-haiku-5-5 | 10 Spider 2.0-Lite local tasks | agent 6/10 ($0.0026/task; databases 4–38 tables) | — |
 | 2026-12-10 | [Spider 2.0-Lite, all 135 SQLite tasks](2026-12-10-spider2-lite-full135.md) | claude-haiku-5-5 | 135 Spider 2.0-Lite local tasks | **agent 60.7%** ($0.0023/task; +8.9 pts, p≈0.02) | 51.9% (batch, $0.0008/task) |
-| 2026-12-19 | [Retrieval metrics of the 500-question runs](2026-12-19-retrieval-metrics.md) | (computed, $0) | 500 x L0, L3 | L3: start-context recall 99.0%; final SQL table recall 96.0%, precision 97.4% | — |
+| 2026-12-19 | [Retrieval metrics of the BIRD and Spider 2.0-Lite runs](2026-12-19-retrieval-metrics.md) | (computed, $0) | BIRD 500 x L0, L3; Spider 2.0-Lite 135 | BIRD L3: start-context recall 99.0%, final SQL recall 96.0% / precision 97.4%; Spider 2.0-Lite: start-context recall 99.6%, final SQL 87.1% / 94.5% (lower bound) | Spider 2.0-Lite: 87.0% / 95.1% |
 
 ## How to add a record
 

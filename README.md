@@ -115,10 +115,12 @@ Go copy of the official scorer.
 | full_schema (whole schema, one answer, batch) | 51.9% (70/135) | $0.0008 |
 
 The agent was right on 18 tasks the baseline missed, and wrong on 6 it got (p ≈ 0.023).
-These databases have 4 to 38 tables, so the gain comes from the agent checking values and
-queries before answering, not from table routing. The official leaderboard reports all 547
-Lite tasks together, so this is not comparable to it.
-[Record](records/2026-12-10-spider2-lite-full135.md).
+The official leaderboard reports all 547 Lite tasks together, so this is not comparable to
+it. [Record](records/2026-12-10-spider2-lite-full135.md).
+
+These databases have only 4 to 38 tables, and both approaches end up using the same tables
+([retrieval numbers](records/2026-12-19-retrieval-metrics.md#spider-20-lite-135-sqlite-tasks)),
+so the agent's gain comes from checking values and testing queries before it answers.
 
 ### What did not help
 

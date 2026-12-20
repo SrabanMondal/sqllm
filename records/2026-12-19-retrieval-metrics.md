@@ -1,4 +1,6 @@
-# Retrieval metrics of the 500-question BIRD runs (computed 2026-12-19, $0)
+# Retrieval metrics of the BIRD and Spider 2.0-Lite runs (computed 2026-12-19 and 2026-12-20, $0)
+
+The BIRD part is below; the [Spider 2.0-Lite part](#spider-20-lite-135-sqlite-tasks) follows it.
 
 Execution accuracy says whether the answer was right. These metrics say whether the agent
 found the right tables, so the two kinds of failure can be told apart.
@@ -46,4 +48,36 @@ numbers there mostly show that; L3 is the test of retrieval.
 - **Precision of the final SQL is high (97.4%):** the agent rarely joins tables it does not
   need, including the padding look-alikes.
 - Table use does not prove a correct answer (BIRD gold SQL sometimes picks one of several
-  valid tables), so these metrics describe retrieval, not correctness.
+  valid tables), so these metrics describe retrieval, not correctness. 350 of the 381
+  correct L3 answers used every gold table.
+
+## Spider 2.0-Lite (135 SQLite tasks)
+
+| | |
+|---|---|
+| Run | [Spider 2.0-Lite, all 135 SQLite tasks](2026-12-10-spider2-lite-full135.md): `data/2026-12-10-spider2-lite-full135.jsonl`, both approaches |
+| Gold tables | the official list, `methods/gold-tables/spider2-lite-gold-tables.jsonl` in the Spider2 repository (most tasks ship no gold SQL, so the tables cannot be read from it) |
+| How to recompute | the same test with `SQLLM_GOLD_TABLES=<that file>` and `SQLLM_MODE=agent` or `full_schema` |
+
+| | agent | full_schema |
+|---|---|---|
+| Gold tables per task (average) | 2.95 | 2.95 |
+| Tables in the start context (average) | 15.6 | whole schema |
+| Start-context recall | **99.6%** | 100% (whole schema) |
+| Start context held every gold table | 97.8% | 100% |
+| Final SQL table recall / precision | 87.1% / 94.5% | 87.0% / 95.1% |
+| Final SQL used every gold table | 67.4% | 68.1% |
+| Final SQL used exactly the gold tables | 60.0% | 60.0% |
+| Correct answers that used every gold table | 56 of 82 | 47 of 70 |
+
+What it means:
+
+- **The start context is not the problem here either:** it held every needed table in
+  97.8% of tasks, and these databases are small (4 to 38 tables), so it is close to the
+  whole schema.
+- **Final-SQL recall against this list is a lower bound.** 26 of the agent's 82 correct
+  answers did not use every listed table, so the list includes tables a correct answer can
+  do without (other valid join paths, or tables the reference solution used along the way).
+  On BIRD, where gold tables come from the gold SQL itself, the same check is 350 of 381.
+- **Both approaches pick tables the same way** (87% recall, ~95% precision); the agent's
+  +8.9 points of accuracy come from checking values and queries, not from choosing tables.
