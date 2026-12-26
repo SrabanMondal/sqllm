@@ -9,6 +9,12 @@ terraform {
       version = "~> 2.14"
     }
   }
+  backend "azurerm" {
+    storage_account_name = "sttfsqllm7528"
+    container_name       = "tfstate"
+    key                  = "sqllm-demo.tfstate"
+    use_azuread_auth     = true
+  }
 }
 
 provider "azurerm" {
