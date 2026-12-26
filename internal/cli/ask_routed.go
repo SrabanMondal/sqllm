@@ -71,7 +71,7 @@ func buildRoutedContext(input AskPipelineInput, log *slog.Logger) (routedContext
 		budget = DefaultContextBudget
 	}
 
-	opt := tableRenderOptions{Profiles: input.RenderProfiles, Privacy: input.Privacy}
+	opt := tableRenderOptions{Profiles: input.RenderProfiles, Privacy: input.Privacy, DBType: input.DBType}
 	intentOf := intentsFromTables(tables)
 	rendered := make([]string, len(tables))
 	for i, t := range tables {

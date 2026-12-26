@@ -233,7 +233,7 @@ func (e *agentEnv) searchTables(query string) toolOutcome {
 	for _, i := range order {
 		t := e.tables[i]
 		b.WriteString("- ")
-		b.WriteString(t.TableName)
+		b.WriteString(sqlName(e.dbType, t.TableName))
 		if intent := strings.TrimSpace(t.Intent); intent != "" {
 			b.WriteString(": ")
 			b.WriteString(clipRunes(oneLine(intent), 120))
@@ -283,7 +283,7 @@ func (e *agentEnv) describeTable(name string) toolOutcome {
 		return e.unknownTable(name)
 	}
 	e.described[strings.ToLower(strings.TrimSpace(t.TableName))] = true
-	opt := tableRenderOptions{Profiles: e.privacy != db.PrivacySchema, Privacy: e.privacy}
+	opt := tableRenderOptions{Profiles: e.privacy != db.PrivacySchema, Privacy: e.privacy, DBType: e.dbType}
 	return toolOutcome{Content: renderTableContext(t, e.intentOf, opt), Summary: t.TableName + ": " + plural(len(t.Columns), "column")}
 }
 
@@ -326,7 +326,7 @@ func (e *agentEnv) sampleValues(table, column, contains string) toolOutcome {
 	if !ok {
 		names := make([]string, 0, len(t.Columns))
 		for _, col := range t.Columns {
-			names = append(names, col.Name)
+			names = append(names, sqlName(e.dbType, col.Name))
 		}
 		return toolError("table %s has no column %q; its columns are: %s", t.TableName, column, strings.Join(names, ", "))
 	}
@@ -390,7 +390,7 @@ func (e *agentEnv) sampleValues(table, column, contains string) toolOutcome {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s.%s", t.TableName, c.Name)
+	fmt.Fprintf(&b, "%s.%s", sqlName(e.dbType, t.TableName), sqlName(e.dbType, c.Name))
 	if contains != "" {
 		fmt.Fprintf(&b, " values containing %q", contains)
 	}
@@ -488,12 +488,12 @@ func (e *agentEnv) runQuery(query string) toolOutcome {
 	defer cancel()
 	rows, err := e.conn.QueryContext(ctx, query)
 	if err != nil {
-		return toolError("query failed: %v", err)
+		return toolError("query failed: %s", queryErrorText(e.dbType, e.tables, err))
 	}
 	defer rows.Close()
 	cols, err := rows.Columns()
 	if err != nil {
-		return toolError("query failed: %v", err)
+		return toolError("query failed: %s", queryErrorText(e.dbType, e.tables, err))
 	}
 
 	switch e.privacy {
@@ -522,7 +522,7 @@ func (e *agentEnv) queryRows(rows *sql.Rows, cols []string) toolOutcome {
 		}
 		vals, err := scanRow(rows, len(cols))
 		if err != nil {
-			return toolError("query failed: %v", err)
+			return toolError("query failed: %s", queryErrorText(e.dbType, e.tables, err))
 		}
 		row := make([]string, len(cols))
 		for i, v := range vals {
@@ -538,7 +538,7 @@ func (e *agentEnv) queryRows(rows *sql.Rows, cols []string) toolOutcome {
 		out = append(out, row)
 	}
 	if err := rows.Err(); err != nil {
-		return toolError("query failed: %v", err)
+		return toolError("query failed: %s", queryErrorText(e.dbType, e.tables, err))
 	}
 
 	var b strings.Builder
@@ -570,7 +570,7 @@ func (e *agentEnv) queryShape(rows *sql.Rows, cols []string) toolOutcome {
 		}
 		vals, err := scanRow(rows, len(cols))
 		if err != nil {
-			return toolError("query failed: %v", err)
+			return toolError("query failed: %s", queryErrorText(e.dbType, e.tables, err))
 		}
 		for i, v := range vals {
 			if v == nil {
@@ -580,7 +580,7 @@ func (e *agentEnv) queryShape(rows *sql.Rows, cols []string) toolOutcome {
 		n++
 	}
 	if err := rows.Err(); err != nil {
-		return toolError("query failed: %v", err)
+		return toolError("query failed: %s", queryErrorText(e.dbType, e.tables, err))
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "columns: %s\n", strings.Join(cols, " | "))
@@ -633,7 +633,7 @@ func (e *agentEnv) submitSQL(query string) toolOutcome {
 	defer cancel()
 	rows, err := e.conn.QueryContext(ctx, query)
 	if err != nil {
-		return toolError("the query failed: %v. Fix it and call submit_sql again.", err)
+		return toolError("the query failed: %s. Fix it and call submit_sql again.", queryErrorText(e.dbType, e.tables, err))
 	}
 	defer rows.Close()
 	cols, err := rows.Columns()
@@ -650,7 +650,7 @@ func (e *agentEnv) submitSQL(query string) toolOutcome {
 		}
 	}
 	if err != nil {
-		return toolError("the query failed: %v. Fix it and call submit_sql again.", err)
+		return toolError("the query failed: %s. Fix it and call submit_sql again.", queryErrorText(e.dbType, e.tables, err))
 	}
 	return toolOutcome{Content: "accepted", FinalSQL: query, Summary: "accepted"}
 }
@@ -665,7 +665,7 @@ func (e *agentEnv) checkSubmission(query string, rows *sql.Rows, cols []string) 
 	}
 	stats, err := scanResultStats(rows, cols)
 	if err != nil {
-		return toolError("the query failed: %v. Fix it and call submit_sql again.", err)
+		return toolError("the query failed: %s. Fix it and call submit_sql again.", queryErrorText(e.dbType, e.tables, err))
 	}
 	stats.grouped = groupByRe.MatchString(query)
 	issues := stats.issues(e.privacy)

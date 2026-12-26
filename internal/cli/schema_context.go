@@ -37,6 +37,8 @@ type tableRenderOptions struct {
 	// Privacy, when set, is the mode of the current run. Profiles stored by a
 	// looser scan are cut down to it before rendering (see restrictForPrivacy).
 	Privacy string
+	// DBType "postgres" shows names that need double quotes with them.
+	DBType string
 }
 
 // restrictForPrivacy returns col with its profile cut down to mode, so a
@@ -74,7 +76,7 @@ func intentsFromTables(tables []db.TableSchema) intentLookup {
 // hint and the profile: "- SEX (TEXT) // gender; 3 distinct: 'F' 52%, ...".
 func renderTableContext(t db.TableSchema, intentOf intentLookup, opt tableRenderOptions) string {
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("-- Table: %s", t.TableName))
+	b.WriteString(fmt.Sprintf("-- Table: %s", sqlName(opt.DBType, t.TableName)))
 	if opt.Profiles {
 		if rows, ok := tableRowCount(t); ok {
 			b.WriteString(fmt.Sprintf(" (%s rows)", formatCount(rows)))
@@ -100,7 +102,7 @@ func renderTableContext(t db.TableSchema, intentOf intentLookup, opt tableRender
 					refIntent = oneLine(v)
 				}
 			}
-			b.WriteString(fmt.Sprintf("  - %s → %s.%s (Intent: %s)\n", fk.FromColumn, fk.ToTable, fk.ToColumn, refIntent))
+			b.WriteString(fmt.Sprintf("  - %s → %s.%s (Intent: %s)\n", sqlName(opt.DBType, fk.FromColumn), sqlName(opt.DBType, fk.ToTable), sqlName(opt.DBType, fk.ToColumn), refIntent))
 		}
 	}
 	return b.String()
@@ -113,7 +115,7 @@ func renderColumnLine(col db.ColumnData, opt tableRenderOptions) string {
 		keys += " PK"
 	}
 	if col.IsForeignKey {
-		keys += fmt.Sprintf(" FK→%s.%s", col.RefTable, col.RefColumn)
+		keys += fmt.Sprintf(" FK→%s.%s", sqlName(opt.DBType, col.RefTable), sqlName(opt.DBType, col.RefColumn))
 	}
 
 	profile := ""
@@ -122,14 +124,14 @@ func renderColumnLine(col db.ColumnData, opt tableRenderOptions) string {
 	}
 	if profile == "" {
 		// Legacy layout, unchanged.
-		line := fmt.Sprintf("  - %s (%s)", col.Name, col.Type)
+		line := fmt.Sprintf("  - %s (%s)", sqlName(opt.DBType, col.Name), col.Type)
 		if hint != "" {
 			line += fmt.Sprintf(" // %s", oneLine(hint))
 		}
 		return line + keys
 	}
 
-	line := fmt.Sprintf("  - %s (%s)%s // ", col.Name, col.Type, keys)
+	line := fmt.Sprintf("  - %s (%s)%s // ", sqlName(opt.DBType, col.Name), col.Type, keys)
 	if hint != "" {
 		line += oneLine(hint) + "; "
 	}

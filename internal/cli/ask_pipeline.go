@@ -434,17 +434,17 @@ func (legacyNoAgentStrategy) Generate(input AskPipelineInput, generationModel st
 
 // buildFullSchemaPrompt puts the question and every table's full schema in
 // one prompt. Shared by full_schema mode and the batch path of bird-eval.
-// renderProfiles adds column profiles. It also returns the sorted table names
+// renderProfiles adds column profiles; dbType decides how names are quoted. It also returns the sorted table names
 // and the estimated tokens of the schema context (everything after the
 // question).
-func buildFullSchemaPrompt(query string, store db.Store, renderProfiles bool) (string, []string, int, error) {
+func buildFullSchemaPrompt(query string, store db.Store, renderProfiles bool, dbType string) (string, []string, int, error) {
 	tables, err := store.GetTables()
 	if err != nil {
 		return "", nil, 0, fmt.Errorf("failed to load schema for full_schema mode: %w", err)
 	}
 
 	intentOf := intentsFromTables(tables)
-	opt := tableRenderOptions{Profiles: renderProfiles}
+	opt := tableRenderOptions{Profiles: renderProfiles, DBType: dbType}
 	var ctx strings.Builder
 	ctx.WriteString("Database schema (all tables):\n")
 	names := make([]string, 0, len(tables))
@@ -465,7 +465,7 @@ type fullSchemaStrategy struct{}
 func (fullSchemaStrategy) Name() AskPipelineMode { return AskModeFullSchema }
 
 func (fullSchemaStrategy) Generate(input AskPipelineInput, generationModel string, _ *slog.Logger) (Generation, error) {
-	prompt, names, ctxTokens, err := buildFullSchemaPrompt(input.Query, input.Store, input.RenderProfiles)
+	prompt, names, ctxTokens, err := buildFullSchemaPrompt(input.Query, input.Store, input.RenderProfiles, input.DBType)
 	if err != nil {
 		return Generation{}, err
 	}

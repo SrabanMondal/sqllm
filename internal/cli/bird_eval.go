@@ -460,7 +460,7 @@ func runBirdEval(opts birdEvalOptions) error {
 				return err
 			}
 			for _, q := range qs {
-				p, _, ctxTok, err := buildFullSchemaPrompt(birdPrompt(q, opts.Evidence), store, opts.Profiles)
+				p, _, ctxTok, err := buildFullSchemaPrompt(birdPrompt(q, opts.Evidence), store, opts.Profiles, "sqlite")
 				if err != nil {
 					cleanup()
 					return err

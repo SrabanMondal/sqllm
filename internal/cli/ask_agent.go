@@ -69,9 +69,9 @@ func (b AgentBudget) withDefaults() AgentBudget {
 }
 
 func agentSystemPrompt(dbType string) string {
-	dialect := "SQLite"
+	dialect, rules := "SQLite", ""
 	if dbType == "postgres" {
-		dialect = "PostgreSQL"
+		dialect, rules = "PostgreSQL", postgresRules
 	}
 	return `You write one ` + dialect + ` query that answers the user's question. The first message holds the database schema (every table, or the tables most relevant to the question) and then the question.
 
@@ -83,16 +83,16 @@ Work like this:
 
 Rules:
 - Read-only: one SELECT (or WITH ... SELECT) query.
-- Return only the columns the question asks for.
+- Return only the columns the question asks for.` + rules + `
 - Be quick. When the schema in the message is enough, call submit_sql right away; a few tool calls are usually enough otherwise.`
 }
 
 // agentFolderFirstPrompt is the system prompt when the agent starts from the
 // folder map alone (AgentBudget.FolderFirst).
 func agentFolderFirstPrompt(dbType string) string {
-	dialect := "SQLite"
+	dialect, rules := "SQLite", ""
 	if dbType == "postgres" {
-		dialect = "PostgreSQL"
+		dialect, rules = "PostgreSQL", postgresRules
 	}
 	return `You write one ` + dialect + ` query that answers the user's question. The database schema is a folder of markdown laid out like a code repository. The first message holds only its map, README.md (one line per area: tables linked by foreign keys; each area is a folder), and then the question. No table details are in the message: find the tables you need in the folder.
 
@@ -105,7 +105,7 @@ Work like this:
 
 Rules:
 - Read-only: one SELECT (or WITH ... SELECT) query.
-- Return only the columns the question asks for.
+- Return only the columns the question asks for.` + rules + `
 - Be quick: open only the files you need; a few tool calls are usually enough.`
 }
 
