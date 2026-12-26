@@ -8,6 +8,10 @@ reads only: sqllm never writes to your database.
 It works with PostgreSQL and SQLite, and with Claude through Anthropic's API or any
 OpenAI-compatible endpoint.
 
+**[Try the live demo](https://sqllm-demo.redwater-75287555.uaenorth.azurecontainerapps.io)**:
+ask your own question over a public 999-table database. It runs on free models and shuts
+down when nobody is using it, so the first load can take about 10 seconds.
+
 ![sqllm demo: a question, the agent's steps, the SQL and the answer](docs/demo.gif)
 
 *The web demo (`sqllm serve`) answering a question over a 999-table database: it starts
@@ -273,6 +277,31 @@ sqllm serve --profile <name>                               # live, one provider
 
 `sqllm serve --help` lists every flag.
 
+### How the live demo is deployed
+
+```mermaid
+flowchart LR
+  P[push to main] --> G[GitHub Actions<br/>builds the image]
+  G --> H[GHCR<br/>image tagged with the commit]
+  G -- OIDC login --> C[Azure Container Apps<br/>0 to 1 replicas]
+  H --> C
+  C --> N[Neon Postgres<br/>read-only login]
+  C --> M[Gemini, OpenRouter, NVIDIA<br/>free models]
+```
+
+- **No stored cloud password:** GitHub logs in to Azure with a short-lived OIDC token.
+  Azure accepts it only from this repository's `main` branch, with a role limited to one
+  resource group.
+- **Secrets stay out of the image:** the API keys and the database URL are Azure secrets,
+  passed in as environment variables. The profiles in [`demo/profiles`](demo/profiles)
+  hold only the variables' names.
+- **Two read-only layers:** the database login can only `SELECT`, with a 15-second
+  statement timeout, and sqllm refuses a Postgres connection that is not read-only.
+- **Small image:** a [multi-stage build](Dockerfile) puts one static binary and the demo's
+  data files on a base image with no shell, run as a non-root user.
+- **Rollback:** every image is tagged with its commit, so going back means deploying an
+  older tag.
+
 ## Experimental: schema folder
 
 `sqllm compile` turns the schema into a folder of markdown an agent can browse like a
@@ -416,16 +445,18 @@ any OpenAI-compatible embedding server yourself (Ollama, llama.cpp, vLLM) at `ba
 
 ```sh
 sqllm scan                    # read the schema and profile the columns
-sqllm enrich                  # one-line description per table, plus its embedding
+sqllm enrich                  # one-line description per table
 sqllm ask "Which customers placed more than five orders in March?"
 sqllm ask --run "Top 10 products by revenue this year"
 sqllm ask --mode routed "How many active accounts are there?"
 ```
 
 `scan` is incremental: it only re-reads tables whose columns or foreign keys changed.
-`enrich` calls the intent model once per table that has no description yet. `routed` and
-`agent` use the embeddings to rank tables when the schema is larger than the context
-budget; tables without one are ranked by name and column matches only.
+`enrich` calls the intent model once per table that has no description yet; it does not
+make embeddings. A table gets one when you edit its description with `sqllm list` or
+`sqllm search`. `routed` and `agent` use the embeddings to rank tables when the schema is
+larger than the context budget; tables without one are ranked by name, column and
+description matches only.
 
 `ask` prints the SQL. With `--run`, it also runs the query and prints up to 100 rows.
 
