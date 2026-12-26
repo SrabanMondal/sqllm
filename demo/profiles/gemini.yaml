@@ -1,0 +1,19 @@
+name: gemini
+# Hosted demo: read-only Postgres login; table data made by 'sqllm scan'.
+database_url_env: DEMO_READER_URL
+metadata_path: demo/california_schools-meta.sqlite
+provider: openai
+openai:
+  base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+  api_key_env: GEMINI_API_KEY
+embedding:
+  provider: openai
+  base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+  api_key_env: GEMINI_API_KEY
+models:
+  intent: gemini-3.5-flash-lite
+  sql: gemini-3.5-flash-lite
+  embedding: gemini-embedding-2
+privacy: samples-unmasked   # public benchmark data
+pricing:                    # free models
+  "*": {input_per_mtok: 0, output_per_mtok: 0}

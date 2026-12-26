@@ -1,0 +1,19 @@
+name: nvidia
+# Hosted demo: read-only Postgres login; table data made by 'sqllm scan'.
+database_url_env: DEMO_READER_URL
+metadata_path: demo/california_schools-meta.sqlite
+provider: openai
+openai:
+  base_url: https://integrate.api.nvidia.com/v1
+  api_key_env: NVIDIA_API_KEY
+embedding:
+  provider: openai
+  base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+  api_key_env: GEMINI_API_KEY
+models:
+  intent: nvidia/nemotron-3.5-lightning-30b-a3b
+  sql: nvidia/nemotron-3.5-lightning-30b-a3b
+  embedding: gemini-embedding-2
+privacy: samples-unmasked   # public benchmark data
+pricing:                    # free models
+  "*": {input_per_mtok: 0, output_per_mtok: 0}
