@@ -142,7 +142,22 @@ func TestReadOnlyPostgresDSN(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(got, "default_transaction_read_only=on") || !strings.Contains(got, "sslmode=disable") {
+	if !strings.Contains(got, "sslmode=disable") {
+		t.Fatalf("got %q", got)
+	}
+	if o := postgresOptions(t, got); o != "-c default_transaction_read_only=on" {
+		t.Fatalf("options = %q", o)
+	}
+
+	// Options already in the URL stay and ours come last; a contrary parameter goes.
+	got, err = readOnlyPostgresDSN("postgres://u:p@h/db?options=-c%20search_path%3Dx&default_transaction_read_only=off")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := postgresOptions(t, got); o != "-c search_path=x -c default_transaction_read_only=on" {
+		t.Fatalf("options = %q", o)
+	}
+	if strings.Contains(got, "=off") {
 		t.Fatalf("got %q", got)
 	}
 }
