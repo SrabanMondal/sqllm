@@ -7,6 +7,7 @@ on:
       - "**.md"
       - "docs/**"
       - "records/**"
+      - "infra/**"
 
 permissions:
   contents: read

@@ -10,3 +10,6 @@
 .env
 # downloaded benchmark data (sqllm bird-fetch)
 /data/
+.terraform/
+*.tfstate
+*.tfstate.*
