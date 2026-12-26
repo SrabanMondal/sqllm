@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/SrabanMondal/text2sql/internal/config"
@@ -92,7 +93,7 @@ func newProfileCurrentCommand() *cobra.Command {
 			fmt.Println("Active Profile")
 			fmt.Println("--------------")
 			fmt.Printf("Name           : %s\n", profile.Name)
-			fmt.Printf("Database URL   : %s\n", rt.DatabaseURL)
+			fmt.Printf("Database URL   : %s\n", hidePassword(rt.DatabaseURL))
 			fmt.Printf("Metadata DB    : %s\n", rt.MetadataPath)
 			fmt.Printf("Provider       : %s\n", rt.Provider)
 			fmt.Printf("Intent Model   : %s\n", rt.Models.Intent)
@@ -150,4 +151,16 @@ func newProfileUpdateCommand() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// hidePassword replaces the password in a database URL with xxxxx.
+func hidePassword(raw string) string {
+	if detectDBType(raw) != "postgres" {
+		return raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(unreadable URL)"
+	}
+	return u.Redacted()
 }

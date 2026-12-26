@@ -84,6 +84,14 @@ func ResolveRuntime(p *config.Profile) (*Runtime, error) {
 	name := strings.TrimSpace(p.Name)
 
 	dbURL := strings.TrimSpace(p.DatabaseURL)
+	if envName := strings.TrimSpace(p.DatabaseURLEnv); envName != "" {
+		if dbURL != "" {
+			return nil, fmt.Errorf("profile %q sets both database_url and database_url_env; keep one", name)
+		}
+		if dbURL = strings.TrimSpace(os.Getenv(envName)); dbURL == "" {
+			return nil, fmt.Errorf("profile %q: environment variable %s (from database_url_env) is empty; set it or put it in a .env file", name, envName)
+		}
+	}
 	if dbURL == "" {
 		return nil, fmt.Errorf("profile %q has empty database_url", name)
 	}
@@ -107,9 +115,12 @@ func ResolveRuntime(p *config.Profile) (*Runtime, error) {
 		return nil, fmt.Errorf("profile %q must define models.intent, models.sql, and models.embedding", name)
 	}
 
-	metadataPath, err := config.MetadataDBPath(dbURL)
-	if err != nil {
-		return nil, err
+	metadataPath := strings.TrimSpace(p.MetadataPath)
+	if metadataPath == "" {
+		var err error
+		if metadataPath, err = config.MetadataDBPath(dbURL); err != nil {
+			return nil, err
+		}
 	}
 
 	privacy, err := db.ParsePrivacy(p.Privacy)

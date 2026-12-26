@@ -49,6 +49,7 @@ func promptProfileSetup(existing *config.Profile) (*config.Profile, error) {
 		return nil, err
 	}
 	profile.DatabaseURL = databaseURL
+	profile.DatabaseURLEnv = ""
 
 	dbType := detectProfileDBType(profile.DatabaseURL)
 	fmt.Printf("Detected database type: %s\n", dbType)

@@ -334,6 +334,11 @@ Each profile points at one database. Create one interactively with `sqllm init`,
 write `~/.sqllm/profiles/<name>.yaml` yourself and select it with
 `sqllm profile use <name>`. Chat and embeddings are configured separately.
 
+If the database URL holds a password, leave `database_url` out and set
+`database_url_env: MY_DB_URL`, the variable that holds the URL. `metadata_path` picks the
+file for what `scan` stores; by default it is under `~/.sqllm/metadata`, named after the
+URL.
+
 Claude through Anthropic's API, with embeddings from a local llama.cpp server that sqllm
 starts itself:
 

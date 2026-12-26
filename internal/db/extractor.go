@@ -195,26 +195,42 @@ func ComputeTableSchemaHash(table TableSchema) string {
 	return hex.EncodeToString(hasher.Sum(nil))
 }
 
+// postgresColumnsSQL returns one row per column, whatever number of
+// constraints the column is part of.
+const postgresColumnsSQL = `
+	SELECT
+		c.table_name,
+		c.column_name,
+		c.data_type,
+		c.is_nullable,
+		c.column_default,
+		EXISTS (
+			SELECT 1 FROM pg_catalog.pg_constraint con
+			WHERE con.contype = 'p'
+			AND con.conrelid = format('%I.%I', c.table_schema, c.table_name)::regclass
+			AND c.ordinal_position::int2 = ANY (con.conkey)
+		)
+	FROM information_schema.columns c
+	WHERE c.table_schema = 'public'
+	ORDER BY c.table_name, c.ordinal_position`
+
+// postgresForeignKeysSQL pairs the columns of a foreign key in order. It reads
+// pg_constraint: constraint names may repeat across tables, and
+// information_schema.constraint_column_usage shows only the user's own tables.
+const postgresForeignKeysSQL = `
+	SELECT src.relname, a.attname, dst.relname, fa.attname
+	FROM pg_catalog.pg_constraint con
+	JOIN pg_catalog.pg_class src ON src.oid = con.conrelid
+	JOIN pg_catalog.pg_namespace n ON n.oid = src.relnamespace
+	JOIN pg_catalog.pg_class dst ON dst.oid = con.confrelid
+	CROSS JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS k(col, ref, ord)
+	JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.col
+	JOIN pg_catalog.pg_attribute fa ON fa.attrelid = con.confrelid AND fa.attnum = k.ref
+	WHERE con.contype = 'f' AND n.nspname = 'public'
+	ORDER BY src.relname, con.conname, k.ord`
+
 func (e *DBExtractor) extractPostgres() ([]TableSchema, error) {
-	rows, err := e.DB.Query(`
-		SELECT 
-			c.table_name,
-			c.column_name,
-			c.data_type,
-			c.is_nullable,
-			c.column_default,
-			COALESCE(tc.constraint_type, '')
-		FROM information_schema.columns c
-		LEFT JOIN information_schema.key_column_usage kcu
-			ON c.table_name = kcu.table_name 
-			AND c.column_name = kcu.column_name
-			AND c.table_schema = kcu.table_schema
-		LEFT JOIN information_schema.table_constraints tc
-			ON tc.constraint_name = kcu.constraint_name
-			AND tc.table_schema = kcu.table_schema
-		WHERE c.table_schema = 'public'
-		ORDER BY c.table_name, c.ordinal_position
-	`)
+	rows, err := e.DB.Query(postgresColumnsSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -226,9 +242,9 @@ func (e *DBExtractor) extractPostgres() ([]TableSchema, error) {
 	for rows.Next() {
 		var tName, cName, cType, isNullable string
 		var defaultVal *string
-		var constraintType string
+		var primaryKey bool
 
-		if err := rows.Scan(&tName, &cName, &cType, &isNullable, &defaultVal, &constraintType); err != nil {
+		if err := rows.Scan(&tName, &cName, &cType, &isNullable, &defaultVal, &primaryKey); err != nil {
 			return nil, err
 		}
 
@@ -242,7 +258,7 @@ func (e *DBExtractor) extractPostgres() ([]TableSchema, error) {
 			Type:       cType,
 			NotNull:    isNullable == "NO",
 			DefaultVal: defaultVal,
-			PrimaryKey: constraintType == "PRIMARY KEY",
+			PrimaryKey: primaryKey,
 		}
 
 		tablesMap[tName].Columns = append(tablesMap[tName].Columns, col)
@@ -252,22 +268,7 @@ func (e *DBExtractor) extractPostgres() ([]TableSchema, error) {
 		return nil, err
 	}
 
-	fkRows, err := e.DB.Query(`
-		SELECT
-			tc.table_name, 
-			kcu.column_name, 
-			ccu.table_name AS foreign_table_name, 
-			ccu.column_name AS foreign_column_name
-		FROM information_schema.table_constraints AS tc 
-		JOIN information_schema.key_column_usage AS kcu
-			ON tc.constraint_name = kcu.constraint_name
-			AND tc.table_schema = kcu.table_schema
-		JOIN information_schema.constraint_column_usage AS ccu
-			ON ccu.constraint_name = tc.constraint_name
-			AND ccu.table_schema = tc.table_schema
-		WHERE tc.constraint_type = 'FOREIGN KEY' 
-		AND tc.table_schema = 'public'
-	`)
+	fkRows, err := e.DB.Query(postgresForeignKeysSQL)
 	if err != nil {
 		return nil, err
 	}

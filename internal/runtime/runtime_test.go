@@ -191,3 +191,27 @@ func TestResolveRejectsRemovedProvidersWithHint(t *testing.T) {
 		t.Errorf("missing embedding: got %v", err)
 	}
 }
+
+func TestDatabaseURLFromEnvironment(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("ANTHROPIC_API_KEY", "sk-test")
+	text := strings.Replace(anthropicProfileYAML, "database_url: ./shop.db", "database_url_env: SHOP_DB_URL\nmetadata_path: demo/shop-meta.db", 1)
+
+	t.Setenv("SHOP_DB_URL", "")
+	if _, err := ResolveRuntime(parseProfile(t, text)); err == nil || !strings.Contains(err.Error(), "SHOP_DB_URL") {
+		t.Fatalf("empty variable: err = %v", err)
+	}
+
+	t.Setenv("SHOP_DB_URL", "postgres://reader:secret@h/shop")
+	rt, err := ResolveRuntime(parseProfile(t, text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rt.DatabaseURL != "postgres://reader:secret@h/shop" || rt.MetadataPath != "demo/shop-meta.db" {
+		t.Fatalf("url %q, metadata %q", rt.DatabaseURL, rt.MetadataPath)
+	}
+
+	if _, err := ResolveRuntime(parseProfile(t, text+"database_url: ./shop.db\n")); err == nil || !strings.Contains(err.Error(), "both") || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("both set: err = %v", err)
+	}
+}

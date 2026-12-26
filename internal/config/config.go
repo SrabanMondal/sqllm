@@ -67,13 +67,19 @@ type EmbeddingServerProfile struct {
 // Profile holds database-bound configuration. Provider is the chat provider:
 // "openai" (configured by OpenAI) or "anthropic" (configured by Anthropic).
 type Profile struct {
-	Name        string           `yaml:"name" json:"name"`
-	DatabaseURL string           `yaml:"database_url" json:"database_url"`
-	Provider    string           `yaml:"provider" json:"provider"`
-	OpenAI      OpenAIProfile    `yaml:"openai,omitempty" json:"openai,omitempty"`
-	Anthropic   AnthropicProfile `yaml:"anthropic,omitempty" json:"anthropic,omitempty"`
-	Embedding   EmbeddingProfile `yaml:"embedding" json:"embedding"`
-	Models      Models           `yaml:"models" json:"models"`
+	Name        string `yaml:"name" json:"name"`
+	DatabaseURL string `yaml:"database_url" json:"database_url"`
+	// DatabaseURLEnv names the variable holding the database URL, for URLs
+	// with a password. Set this or DatabaseURL, not both.
+	DatabaseURLEnv string `yaml:"database_url_env,omitempty" json:"database_url_env,omitempty"`
+	// MetadataPath is the schema store file. Empty: a file under
+	// ~/.sqllm/metadata named after the database URL.
+	MetadataPath string           `yaml:"metadata_path,omitempty" json:"metadata_path,omitempty"`
+	Provider     string           `yaml:"provider" json:"provider"`
+	OpenAI       OpenAIProfile    `yaml:"openai,omitempty" json:"openai,omitempty"`
+	Anthropic    AnthropicProfile `yaml:"anthropic,omitempty" json:"anthropic,omitempty"`
+	Embedding    EmbeddingProfile `yaml:"embedding" json:"embedding"`
+	Models       Models           `yaml:"models" json:"models"`
 	// Privacy decides how much real data column profiles hold and so how
 	// much can reach a model: samples (default when empty), shape or schema.
 	Privacy string `yaml:"privacy,omitempty" json:"privacy,omitempty"`
