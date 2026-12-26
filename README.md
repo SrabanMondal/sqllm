@@ -30,6 +30,9 @@ submits it. Shown from a recorded live run on a free model.*
   96.0% at 97.4% precision. Most wrong answers are SQL logic, not missing tables.
 - **Cost:** about $0.0025 per question at ~1,000 tables, 18 to 37 times less than sending
   the whole schema, and flat as the schema grows.
+- **Deployed on Azure:** the [live demo](https://sqllm-demo.redwater-75287555.uaenorth.azurecontainerapps.io)
+  runs on Azure Container Apps with a hosted Postgres database. GitHub Actions tests,
+  builds and deploys every code change (see [how](#how-the-live-demo-is-deployed)).
 - **Measured, not guessed:** every number has a dated record with the commit, command and
   raw per-question results in [`records/`](records/README.md), including the ideas that
   did not help (see [What did not help](#what-did-not-help)).
@@ -281,7 +284,7 @@ sqllm serve --profile <name>                               # live, one provider
 
 ```mermaid
 flowchart LR
-  P[push to main] --> G[GitHub Actions<br/>builds the image]
+  P[push to main] --> G[GitHub Actions<br/>runs the tests, builds the image]
   G --> H[GHCR<br/>image tagged with the commit]
   G -- OIDC login --> C[Azure Container Apps<br/>0 to 1 replicas]
   H --> C
@@ -289,6 +292,8 @@ flowchart LR
   C --> M[Gemini, OpenRouter, NVIDIA<br/>free models]
 ```
 
+- **Tests gate every deploy:** a code push to `main` runs `go vet` and the full test suite,
+  then builds, then deploys. If a step fails, the live site stays as it is.
 - **No stored cloud password:** GitHub logs in to Azure with a short-lived OIDC token.
   Azure accepts it only from this repository's `main` branch, with a role limited to one
   resource group.
