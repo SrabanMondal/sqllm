@@ -1,0 +1,30 @@
+name: Check live demo
+
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask the live site a real question
+        run: |
+          for attempt in 1 2 3; do
+            curl --fail --silent --show-error --max-time 130 \
+              -H "Content-Type: application/json" \
+              -d '{"question":"Which county has the most magnet schools?"}' \
+              https://sqllm-demo.redwater-75287555.uaenorth.azurecontainerapps.io/api/ask > answer.txt || true
+            if grep '"rows"' answer.txt | grep -q "Los Angeles"; then
+              grep -q '"provider":"gemini"' answer.txt || echo "::warning::Gemini did not answer, a backup model did"
+              echo "The live demo works"
+              exit 0
+            fi
+            echo "Attempt $attempt failed"
+            sleep 60
+          done
+          cat answer.txt
+          exit 1
