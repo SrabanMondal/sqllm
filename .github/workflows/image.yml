@@ -85,4 +85,3 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Deploy to prod
         run: az containerapp update --name sqllm-demo --resource-group rg-sqllm --image ghcr.io/srabanmondal/sqllm:${{ github.sha }}
-      # TODO 5: log in to Azure, then deploy the same image to the live app
