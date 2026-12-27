@@ -28,6 +28,17 @@ variable "secrets" {
   sensitive = true
 }
 
+data "azurerm_user_assigned_identity" "github" {
+  name                = "id-sqllm-github"
+  resource_group_name = "rg-sqllm"
+}
+
+resource "azurerm_role_assignment" "github" {
+  scope                = azurerm_resource_group.main.id
+  role_definition_name = "Container Apps Contributor"
+  principal_id         = data.azurerm_user_assigned_identity.github.principal_id
+}
+
 resource "azurerm_resource_group" "main" {
   name     = "rg-sqllm-staging"
   location = "uaenorth"

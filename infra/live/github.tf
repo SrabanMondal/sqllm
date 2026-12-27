@@ -32,6 +32,14 @@ resource "azurerm_federated_identity_credential" "github_main" {
   subject                   = "repo:SrabanMondal/sqllm:ref:refs/heads/main"
 }
 
+resource "azurerm_federated_identity_credential" "github_live" {
+  name                      = "github-live"
+  user_assigned_identity_id = azurerm_user_assigned_identity.github.id
+  issuer                    = "https://token.actions.githubusercontent.com"
+  audience                  = ["api://AzureADTokenExchange"]
+  subject                   = "repo:SrabanMondal/sqllm:environment:live"
+}
+
 resource "azurerm_role_assignment" "github" {
   scope                = azurerm_resource_group.main.id
   role_definition_name = "Container Apps Contributor"

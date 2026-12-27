@@ -46,7 +46,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  deploy:
+  deploy-staging:
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -58,5 +58,31 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Deploy the new image
+      - name: Deploy to staging
+        run: az containerapp update --name sqllm-staging --resource-group rg-sqllm-staging --image ghcr.io/srabanmondal/sqllm:${{ github.sha }}
+
+      - name: Ask staging a real question
+        run: |
+          sleep 30
+          curl --fail --silent --show-error --max-time 130 --retry 2 --retry-all-errors \
+            -H "Content-Type: application/json" \
+            -d '{"question":"Which county has the most magnet schools?"}' \
+            https://sqllm-staging.wonderfulcliff-fa2ccb81.uaenorth.azurecontainerapps.io/api/ask > answer.txt
+          cat answer.txt
+          grep '"rows"' answer.txt | grep -q "Los Angeles"
+
+  deploy-live:
+    needs: deploy-staging
+    environment: live
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Deploy to prod
         run: az containerapp update --name sqllm-demo --resource-group rg-sqllm --image ghcr.io/srabanmondal/sqllm:${{ github.sha }}
+      # TODO 5: log in to Azure, then deploy the same image to the live app
