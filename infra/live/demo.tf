@@ -1,5 +1,5 @@
 module "demo" {
-  source           = "./modules/demo"
+  source           = "../modules/demo"
   resource_group   = azurerm_resource_group.main
   environment_name = "env-sqllm"
   app_name         = "sqllm-demo"
