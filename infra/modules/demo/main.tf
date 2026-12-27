@@ -1,13 +1,8 @@
-import {
-  to = azapi_resource.environment
-  id = "${local.group_id}/providers/Microsoft.App/managedEnvironments/env-sqllm?api-version=2026-07-01"
-}
-
 resource "azapi_resource" "environment" {
   type      = "Microsoft.App/managedEnvironments@2026-07-01"
-  name      = "env-sqllm"
-  parent_id = azurerm_resource_group.main.id
-  location  = azurerm_resource_group.main.location
+  name      = var.environment_name
+  parent_id = var.resource_group.id
+  location  = var.resource_group.location
 
   body = {
     properties = {
@@ -19,17 +14,20 @@ resource "azapi_resource" "environment" {
   }
 }
 
-import {
-  to = azurerm_container_app.demo
-  id = "${local.group_id}/providers/Microsoft.App/containerApps/sqllm-demo"
-}
-
 resource "azurerm_container_app" "demo" {
-  name                         = "sqllm-demo"
-  resource_group_name          = azurerm_resource_group.main.name
+  name                         = var.app_name
+  resource_group_name          = var.resource_group.name
   container_app_environment_id = azapi_resource.environment.id
   revision_mode                = "Single"
   workload_profile_name        = "Consumption"
+
+  dynamic "secret" {
+    for_each = nonsensitive(toset(keys(var.secrets)))
+    content {
+      name  = secret.value
+      value = var.secrets[secret.value]
+    }
+  }
 
   ingress {
     external_enabled = true
@@ -47,8 +45,8 @@ resource "azurerm_container_app" "demo" {
     max_replicas = 1
 
     container {
-      name   = "sqllm-demo"
-      image  = "ghcr.io/srabanmondal/sqllm:latest"
+      name   = var.app_name
+      image  = "ghcr.io/srabanmondal/sqllm:${var.image_tag}"
       cpu    = 0.25
       memory = "0.5Gi"
 
