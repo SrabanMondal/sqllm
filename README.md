@@ -31,8 +31,9 @@ submits it. Shown from a recorded live run on a free model.*
 - **Cost:** about $0.0025 per question at ~1,000 tables, 18 to 37 times less than sending
   the whole schema, and flat as the schema grows.
 - **Deployed on Azure:** the [live demo](https://sqllm-demo.redwater-75287555.uaenorth.azurecontainerapps.io)
-  runs on Azure Container Apps with a hosted Postgres database. GitHub Actions tests,
-  builds and deploys every code change (see [how](#how-the-live-demo-is-deployed)).
+  runs on Azure Container Apps with a hosted Postgres database, described in Terraform.
+  Every code change is tested, tried in staging and approved before it goes live (see
+  [how](#how-the-live-demo-is-deployed)).
 - **Measured, not guessed:** every number has a dated record with the commit, command and
   raw per-question results in [`records/`](records/README.md), including the ideas that
   did not help (see [What did not help](#what-did-not-help)).
@@ -284,19 +285,23 @@ sqllm serve --profile <name>                               # live, one provider
 
 ```mermaid
 flowchart LR
-  P[push to main] --> G[GitHub Actions<br/>runs the tests, builds the image]
-  G --> H[GHCR<br/>image tagged with the commit]
-  G -- OIDC login --> C[Azure Container Apps<br/>0 to 1 replicas]
-  H --> C
-  C --> N[Neon Postgres<br/>read-only login]
-  C --> M[Gemini, OpenRouter, NVIDIA<br/>free models]
+  P[push to main] --> T[tests]
+  T --> B[build image<br/>push to GHCR]
+  B --> S[staging, Azure Container Apps<br/>must answer a real question]
+  S --> A{approval}
+  A --> L[live, Azure Container Apps<br/>same image]
+  S --> D[Neon Postgres, read-only<br/>Gemini, OpenRouter, NVIDIA free models]
+  L --> D
 ```
 
-- **Tests gate every deploy:** a code push to `main` runs `go vet` and the full test suite,
-  then builds, then deploys. If a step fails, the live site stays as it is.
+- **Staging first:** after `go vet` and the full test suite, the new image goes to a
+  separate staging app and has to answer a real question correctly. Live then waits for a
+  manual approval and gets the same image. If a step fails, the live site stays as it is.
+- **Infrastructure as code:** [`infra/`](infra) describes both environments in Terraform,
+  built from one shared module. The state is in Azure Blob Storage, with locking.
 - **No stored cloud password:** GitHub logs in to Azure with a short-lived OIDC token.
-  Azure accepts it only from this repository's `main` branch, with a role limited to one
-  resource group.
+  Azure accepts it only from this repository, for the `main` branch or the approved live
+  environment, with a role limited to the two resource groups.
 - **Secrets stay out of the image:** the API keys and the database URL are Azure secrets,
   passed in as environment variables. The profiles in [`demo/profiles`](demo/profiles)
   hold only the variables' names.
@@ -547,6 +552,7 @@ history only; use `bird-eval` for real measurements.
 - `internal/service`: table operations for `list` and `search`.
 - `internal/graph`: schema graph utilities (not used by the ask pipeline).
 - `bench/manifests`: what `bench-build` added to each database at each level.
+- `infra`: Terraform for the demo: a shared module, `live` and `staging`.
 - `records`: dated evaluation records and raw results.
 
 `export` and `import` are stubs.
