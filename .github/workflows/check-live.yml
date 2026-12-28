@@ -18,7 +18,7 @@ jobs:
               -H "Content-Type: application/json" \
               -d '{"question":"Which county has the most magnet schools?"}' \
               https://sqllm-demo.redwater-75287555.uaenorth.azurecontainerapps.io/api/ask > answer.txt || true
-            if grep '"rows"' answer.txt | grep -q "Atlantis"; then
+            if grep '"rows"' answer.txt | grep -q "Los Angeles"; then
               grep -q '"provider":"gemini"' answer.txt || echo "::warning::Gemini did not answer, a backup model did"
               echo "The live demo works"
               exit 0
