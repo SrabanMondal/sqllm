@@ -17,3 +17,5 @@ models:
 privacy: samples-unmasked   # public benchmark data
 pricing:                    # free models
   "*": {input_per_mtok: 0, output_per_mtok: 0}
+list_pricing:               # paid price, shown on the page only; https://openrouter.ai/nvidia/nemotron-3.5-lightning, read 2026-12-29
+  nvidia/nemotron-3.5-lightning-30b-a3b: {input_per_mtok: 0.05, output_per_mtok: 0.16, cached_input_per_mtok: 0.01}

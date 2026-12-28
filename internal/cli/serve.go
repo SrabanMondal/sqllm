@@ -665,6 +665,17 @@ func liveClients(httpClient *http.Client, log *slog.Logger) func(*runtimecfg.Run
 	}
 }
 
+// listCost prices the question's tokens at its model's paid list price, or
+// nil when the profile gives none.
+func listCost(rt *runtimecfg.Runtime) *float64 {
+	price, ok := rt.ListPricing[strings.TrimSpace(rt.Models.SQL)]
+	if !ok || rt.Meter == nil {
+		return nil
+	}
+	cost := price.Cost(rt.Meter.Usage())
+	return &cost
+}
+
 // pipelineAsker adapts RunAskPipeline (agent mode, profiles rendered,
 // execution on the read-only connection) to server.Asker. Each question gets
 // its own llm.Meter, so the costs of concurrent questions never mix.
@@ -709,6 +720,7 @@ func (a *pipelineAsker) Ask(ctx context.Context, question string, emit func(serv
 		cost, usage := runCost(AskPipelineInput{Runtime: &rt}, rt.Models.SQL, Generation{})
 		emit(server.Event{Type: server.EventDone, Data: server.DoneData{
 			CostUSD: cost, InputTokens: usage.TotalInput(), OutputTokens: usage.OutputTokens,
+			CachedInputTokens: usage.CacheReadTokens, ListCostUSD: listCost(&rt),
 			LatencyMs: time.Since(start).Milliseconds(), Provider: a.name, Model: rt.Models.SQL,
 		}})
 		doneSent = true
@@ -739,7 +751,7 @@ func (a *pipelineAsker) Ask(ctx context.Context, question string, emit func(serv
 				return
 			}
 			if d, ok := se.Data.(server.DoneData); ok {
-				d.Provider, d.Model = a.name, rt.Models.SQL
+				d.Provider, d.Model, d.ListCostUSD = a.name, rt.Models.SQL, listCost(&rt)
 				se.Data = d
 				doneSent = true
 			}
@@ -884,6 +896,7 @@ func wireEvent(e AskEvent) server.Event {
 		return server.Event{Type: server.EventDone, Data: server.DoneData{
 			Turns: v.Turns, ToolCalls: v.ToolCalls, CostUSD: v.CostUSD,
 			InputTokens: v.InputTokens, OutputTokens: v.OutputTokens, LatencyMs: v.LatencyMs,
+			CachedInputTokens: v.CachedInputTokens,
 		}}
 	}
 	return server.Event{}

@@ -279,9 +279,7 @@ func (c *Chain) Ask(ctx context.Context, question string, emit func(Event)) erro
 		mu.Unlock()
 		if d != nil {
 			sawDone = true
-			total.CostUSD += d.CostUSD
-			total.InputTokens += d.InputTokens
-			total.OutputTokens += d.OutputTokens
+			total.addSpend(*d)
 			total.Turns, total.ToolCalls = d.Turns, d.ToolCalls
 		}
 		total.Provider, total.Model = link.Name, link.Model

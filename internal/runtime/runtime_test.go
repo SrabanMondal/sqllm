@@ -215,3 +215,29 @@ func TestDatabaseURLFromEnvironment(t *testing.T) {
 		t.Fatalf("both set: err = %v", err)
 	}
 }
+
+func TestListPricingIsShownButNotCharged(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("SQLLM_API_KEY", "k")
+	text := strings.ReplaceAll(openAIProfileYAML, "some-chat-model", "list-price-model") + `pricing:
+  "*": {input_per_mtok: 0, output_per_mtok: 0}
+list_pricing:
+  list-price-model: {input_per_mtok: 0.30, output_per_mtok: 2.50, cached_input_per_mtok: 0.03}
+`
+	rt, err := ResolveRuntime(parseProfile(t, text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := llm.Usage{InputTokens: 10_000, CacheReadTokens: 10_000, OutputTokens: 1_000}
+	if got := rt.ListPricing["list-price-model"].Cost(u); got < 0.00579 || got > 0.00581 {
+		t.Fatalf("list cost = %v, want 0.0058", got)
+	}
+	if got := llm.EstimateUsageCost("list-price-model", u, false); got != 0 {
+		t.Fatalf("a free model was charged %v", got)
+	}
+
+	bad := strings.Replace(text, "output_per_mtok: 2.50, ", "", 1)
+	if _, err := ResolveRuntime(parseProfile(t, bad)); err == nil || !strings.Contains(err.Error(), "list_pricing") {
+		t.Fatalf("missing price: err = %v", err)
+	}
+}

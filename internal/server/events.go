@@ -76,6 +76,25 @@ type ResultData struct {
 	Truncated bool       `json:"truncated"`
 }
 
+// addSpend adds the tokens and costs of d to t. A run that used no tokens
+// leaves the list cost as it is.
+func (t *DoneData) addSpend(d DoneData) {
+	tUsed, dUsed := t.InputTokens+t.OutputTokens > 0, d.InputTokens+d.OutputTokens > 0
+	switch {
+	case dUsed && !tUsed:
+		t.ListCostUSD = d.ListCostUSD
+	case dUsed && t.ListCostUSD != nil && d.ListCostUSD != nil:
+		sum := *t.ListCostUSD + *d.ListCostUSD
+		t.ListCostUSD = &sum
+	case dUsed:
+		t.ListCostUSD = nil
+	}
+	t.CostUSD += d.CostUSD
+	t.InputTokens += d.InputTokens
+	t.CachedInputTokens += d.CachedInputTokens
+	t.OutputTokens += d.OutputTokens
+}
+
 // DoneData ends a run.
 type DoneData struct {
 	Turns        int     `json:"turns"`
@@ -83,7 +102,13 @@ type DoneData struct {
 	CostUSD      float64 `json:"cost_usd"`
 	InputTokens  int64   `json:"input_tokens"`
 	OutputTokens int64   `json:"output_tokens"`
-	LatencyMs    int64   `json:"latency_ms"`
+	// CachedInputTokens is the part of InputTokens read from the provider's
+	// prompt cache.
+	CachedInputTokens int64 `json:"cached_input_tokens"`
+	// ListCostUSD is what the tokens would cost at the models' paid list
+	// prices; nil when a model that was used has no list price.
+	ListCostUSD *float64 `json:"list_cost_usd,omitempty"`
+	LatencyMs   int64    `json:"latency_ms"`
 	// Provider is the profile name of the model provider that answered (the
 	// last one tried when none did) and Model its model id.
 	Provider string `json:"provider,omitempty"`

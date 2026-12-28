@@ -58,6 +58,8 @@ type Runtime struct {
 	// used with this profile that has no price of its own (nil: none). It is
 	// added to Pricing, and registered, for each chat model the runtime uses.
 	WildcardPrice *llm.Price
+	// ListPricing is the paid price of models used for free, for display only.
+	ListPricing map[string]llm.Price
 
 	// Meter and Pacer are passed to every client built by ClientConfig.
 	// nil means llm.DefaultMeter / llm.DefaultPacer.
@@ -175,6 +177,9 @@ func ResolveRuntime(p *config.Profile) (*Runtime, error) {
 	if err := resolvePricing(rt, p, name); err != nil {
 		return nil, err
 	}
+	if err := resolveListPricing(rt, p, name); err != nil {
+		return nil, err
+	}
 	return rt, nil
 }
 
@@ -229,15 +234,9 @@ func resolvePricing(rt *Runtime, p *config.Profile, name string) error {
 		if model == "" {
 			return fmt.Errorf("profile %q: pricing has an empty model id", name)
 		}
-		if mp.InputPerMTok == nil || mp.OutputPerMTok == nil {
-			return fmt.Errorf("profile %q: pricing.%s needs input_per_mtok and output_per_mtok", name, model)
-		}
-		price := llm.Price{InputPerMTok: *mp.InputPerMTok, OutputPerMTok: *mp.OutputPerMTok, CachedInputPerMTok: *mp.InputPerMTok}
-		if mp.CachedInputPerMTok != nil {
-			price.CachedInputPerMTok = *mp.CachedInputPerMTok
-		}
-		if price.InputPerMTok < 0 || price.OutputPerMTok < 0 || price.CachedInputPerMTok < 0 {
-			return fmt.Errorf("profile %q: pricing.%s has a negative price", name, model)
+		price, err := toPrice(mp, name, "pricing."+model)
+		if err != nil {
+			return err
 		}
 		if model == WildcardModel {
 			rt.WildcardPrice = &price
@@ -317,4 +316,35 @@ func (rt *Runtime) ClientConfig(model, systemPrompt string, httpClient *http.Cli
 		cfg.Effort = rt.AnthropicEffort
 	}
 	return cfg
+}
+
+// resolveListPricing reads the list_pricing block. Its prices are not
+// registered with llm: they must not count toward spend caps.
+func resolveListPricing(rt *Runtime, p *config.Profile, name string) error {
+	for model, mp := range p.ListPricing {
+		model = strings.TrimSpace(model)
+		price, err := toPrice(mp, name, "list_pricing."+model)
+		if err != nil {
+			return err
+		}
+		if rt.ListPricing == nil {
+			rt.ListPricing = map[string]llm.Price{}
+		}
+		rt.ListPricing[model] = price
+	}
+	return nil
+}
+
+func toPrice(mp config.ModelPrice, profile, field string) (llm.Price, error) {
+	if mp.InputPerMTok == nil || mp.OutputPerMTok == nil {
+		return llm.Price{}, fmt.Errorf("profile %q: %s needs input_per_mtok and output_per_mtok", profile, field)
+	}
+	price := llm.Price{InputPerMTok: *mp.InputPerMTok, OutputPerMTok: *mp.OutputPerMTok, CachedInputPerMTok: *mp.InputPerMTok}
+	if mp.CachedInputPerMTok != nil {
+		price.CachedInputPerMTok = *mp.CachedInputPerMTok
+	}
+	if price.InputPerMTok < 0 || price.OutputPerMTok < 0 || price.CachedInputPerMTok < 0 {
+		return llm.Price{}, fmt.Errorf("profile %q: %s has a negative price", profile, field)
+	}
+	return price, nil
 }

@@ -43,6 +43,15 @@ type Price struct {
 	CachedInputPerMTok float64
 }
 
+// Cost prices usage. The price has no tiers, so u may be the sum of many
+// requests.
+func (p Price) Cost(u Usage) float64 {
+	return (float64(u.InputTokens)*p.InputPerMTok +
+		float64(u.CacheReadTokens)*p.CachedInputPerMTok +
+		float64(u.CacheWriteTokens)*p.InputPerMTok +
+		float64(u.OutputTokens)*p.OutputPerMTok) / 1e6
+}
+
 var (
 	customMu     sync.RWMutex
 	customPrices = map[string]Price{}
@@ -109,10 +118,7 @@ func EstimateUsageCost(model string, u Usage, batch bool) float64 {
 		if !ok {
 			return 0
 		}
-		c := (float64(u.InputTokens)*cp.InputPerMTok +
-			float64(u.CacheReadTokens)*cp.CachedInputPerMTok +
-			float64(u.CacheWriteTokens)*cp.InputPerMTok +
-			float64(u.OutputTokens)*cp.OutputPerMTok) / 1e6
+		c := cp.Cost(u)
 		if batch {
 			c /= 2
 		}

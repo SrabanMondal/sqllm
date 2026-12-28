@@ -50,7 +50,9 @@ type AskDoneEvent struct {
 	CostUSD      float64
 	InputTokens  int64 // all input tokens, cached ones included
 	OutputTokens int64
-	LatencyMs    int64
+	// CachedInputTokens is the part of InputTokens read from a prompt cache.
+	CachedInputTokens int64
+	LatencyMs         int64
 }
 
 func (AskContextEvent) askEvent() {}

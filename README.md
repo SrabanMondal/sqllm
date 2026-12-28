@@ -268,6 +268,8 @@ built to be left running in public on free models:
 
 - **Guards:** a daily spend cap kept in a ledger file, a per-IP hourly limit, a
   concurrency limit, a question length cap and a hard deadline per question.
+- **Cost per question:** the page shows input, cached and output tokens. For free models, a
+  profile's `list_pricing` block adds what the question would cost at the paid list price.
 - **Provider chain:** `--profiles a,b,c` (entries may be `name@model`) tries free
   providers in order and fails over fast on rate limits, quotas, timeouts and refusals.
 - **Replay:** `--record` saves answered questions; `--replay` serves them with no model,

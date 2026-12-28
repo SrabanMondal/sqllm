@@ -26,6 +26,7 @@
     toggle: $("view-toggle"),
     truncated: $("truncated"),
     stats: $("stats"),
+    usage: $("usage"),
   };
 
   const SVG = "http://www.w3.org/2000/svg";
@@ -228,6 +229,8 @@
     el.truncated.hidden = true;
     el.stats.hidden = true;
     el.stats.textContent = "";
+    el.usage.hidden = true;
+    el.usage.textContent = "";
     addPending("Reading the question and choosing a starting set of tables…");
   }
 
@@ -455,10 +458,33 @@
     parts.push(plural(d.turns || 0, "turn"));
     parts.push(plural(d.tool_calls || 0, "tool call"));
     parts.push(((d.latency_ms || 0) / 1000).toFixed(1) + " s");
-    parts.push(formatCost(d.cost_usd || 0));
     el.stats.textContent = parts.join("  ·  ");
     el.stats.hidden = false;
+    showUsage(d);
     if (el.error.hidden) el.status.textContent = "Done";
+  }
+
+  // showUsage lists the tokens of every model call made for the question
+  // (providers that gave up included) and what they cost.
+  function showUsage(d) {
+    const input = d.input_tokens || 0;
+    const output = d.output_tokens || 0;
+    if (!input && !output) return;
+    const cached = d.cached_input_tokens || 0;
+    const parts = [
+      plural(input, "input token") + (cached ? " (" + fmtInt.format(cached) + " cached)" : ""),
+      plural(output, "output token"),
+    ];
+    const paid = d.cost_usd || 0;
+    const list = d.list_cost_usd;
+    if (paid === 0 && typeof list === "number") {
+      parts.push("$0 on free tiers, about " + formatCost(list) + " at list price (" +
+        formatCost(list * 1000) + " per 1,000 questions like this)");
+    } else {
+      parts.push(formatCost(paid));
+    }
+    el.usage.textContent = parts.join("  ·  ");
+    el.usage.hidden = false;
   }
 
   function plural(n, word) {
@@ -467,6 +493,7 @@
 
   function formatCost(usd) {
     if (usd === 0) return "$0";
+    if (usd < 0.0001) return "under $0.0001";
     return "$" + (usd < 1 ? usd.toFixed(4) : usd.toFixed(2));
   }
 

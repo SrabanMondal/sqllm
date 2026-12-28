@@ -87,6 +87,10 @@ type Profile struct {
 	// keyed by model id, so cost estimates and spend caps work for them.
 	// Built-in models keep their built-in price.
 	Pricing map[string]ModelPrice `yaml:"pricing,omitempty" json:"pricing,omitempty"`
+	// ListPricing gives the paid price of models used on a free tier, keyed by
+	// model id. It is only shown (what a question would cost); spend caps and
+	// cost_usd keep using Pricing.
+	ListPricing map[string]ModelPrice `yaml:"list_pricing,omitempty" json:"list_pricing,omitempty"`
 }
 
 // ModelPrice is one model's price in USD per million tokens. Input and

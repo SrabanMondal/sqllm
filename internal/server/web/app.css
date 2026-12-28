@@ -400,6 +400,8 @@ tbody tr:last-child td { border-bottom: 0; }
   font-variant-numeric: tabular-nums;
 }
 
+.stats + .usage { margin-top: 0; }
+
 /* How this works */
 
 .how {

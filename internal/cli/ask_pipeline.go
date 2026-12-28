@@ -16,11 +16,11 @@ import (
 
 // AskPipelineInput captures all dependencies and options required by the core ask pipeline.
 type AskPipelineInput struct {
-	Query           string
-	Runtime         *runtimecfg.Runtime
-	Store           db.Store
-	AskClient       llm.Client
-	RepairClient    llm.Client
+	Query        string
+	Runtime      *runtimecfg.Runtime
+	Store        db.Store
+	AskClient    llm.Client
+	RepairClient llm.Client
 	// PlainClient serves the no-tool modes (legacy_single_shot,
 	// legacy_no_agent, full_schema, routed) with a system prompt that does not
 	// mention tools. Falls back to AskClient when nil.
@@ -170,12 +170,13 @@ func RunAskPipeline(input AskPipelineInput) (*AskPipelineResult, error) {
 		defer func() {
 			cost, usage := runCost(input, generationModel, gen)
 			hook(AskDoneEvent{
-				Turns:        gen.Iterations,
-				ToolCalls:    toolCalls,
-				CostUSD:      cost,
-				InputTokens:  usage.TotalInput(),
-				OutputTokens: usage.OutputTokens,
-				LatencyMs:    time.Since(start).Milliseconds(),
+				Turns:             gen.Iterations,
+				ToolCalls:         toolCalls,
+				CostUSD:           cost,
+				InputTokens:       usage.TotalInput(),
+				OutputTokens:      usage.OutputTokens,
+				CachedInputTokens: usage.CacheReadTokens,
+				LatencyMs:         time.Since(start).Milliseconds(),
 			})
 		}()
 	}

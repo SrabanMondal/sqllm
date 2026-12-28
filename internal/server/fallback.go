@@ -125,9 +125,9 @@ func (f *Fallback) play(ctx context.Context, question string, kind ErrorKind, li
 	err := f.replay.Ask(ctx, question, func(e Event) {
 		if e.Type == EventDone {
 			d, _ := e.Data.(DoneData)
-			d.CostUSD, d.InputTokens, d.OutputTokens = 0, 0, 0
+			d.CostUSD, d.InputTokens, d.CachedInputTokens, d.OutputTokens, d.ListCostUSD = 0, 0, 0, 0, nil
 			if live != nil {
-				d.CostUSD, d.InputTokens, d.OutputTokens = live.CostUSD, live.InputTokens, live.OutputTokens
+				d.addSpend(*live)
 			}
 			sawDone = true
 			emit(Event{Type: EventDone, Data: d})
