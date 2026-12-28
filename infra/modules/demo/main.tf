@@ -7,11 +7,35 @@ resource "azapi_resource" "environment" {
   body = {
     properties = {
       environmentMode = "Express"
+      appLogsConfiguration = {
+        destination = "log-analytics"
+        logAnalyticsConfiguration = {
+          customerId = azurerm_log_analytics_workspace.logs.workspace_id
+        }
+      }
+    }
+  }
+  sensitive_body = {
+    properties = {
+      appLogsConfiguration = {
+        logAnalyticsConfiguration = {
+          sharedKey = azurerm_log_analytics_workspace.logs.primary_shared_key
+        }
+      }
     }
   }
   lifecycle {
     prevent_destroy = true
   }
+}
+
+resource "azurerm_log_analytics_workspace" "logs" {
+  name                = "log-${var.app_name}"
+  resource_group_name = var.resource_group.name
+  location            = var.resource_group.location
+  sku                 = "PerGB2018"
+  retention_in_days   = 30
+  daily_quota_gb      = 0.1
 }
 
 resource "azurerm_container_app" "demo" {
