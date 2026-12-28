@@ -192,10 +192,10 @@ func runServe(ctx context.Context, opts serveOptions) error {
 	}
 	rt := links[0].rt
 
-	log := logger.New(false)
+	log := logger.NewServer()
 	// The pipeline logs questions and SQL at Info; the server logs one line
 	// per question instead, so the pipeline only reports warnings.
-	pipeLog := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	pipeLog := logger.NewServerWarnings()
 
 	storeDB, err := sql.Open("sqlite3", rt.MetadataPath)
 	if err != nil {
@@ -538,7 +538,7 @@ func runServeReplay(ctx context.Context, opts serveOptions) error {
 	if err != nil {
 		return err
 	}
-	log := logger.New(false)
+	log := logger.NewServer()
 	srv, err := server.New(server.Config{
 		Asker:            replay,
 		Info:             replay,
