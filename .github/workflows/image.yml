@@ -69,7 +69,7 @@ jobs:
             -d '{"question":"Which county has the most magnet schools?"}' \
             https://sqllm-staging.wonderfulcliff-fa2ccb81.uaenorth.azurecontainerapps.io/api/ask > answer.txt
           cat answer.txt
-          grep '"rows"' answer.txt | grep -q "Atlantis"
+          grep '"rows"' answer.txt | grep -q "Los Angeles"
 
   deploy-live:
     needs: deploy-staging
